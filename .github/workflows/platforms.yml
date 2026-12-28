@@ -1,7 +1,5 @@
 name: Platform builds
 on:
-  push:
-    branches: [work/streaming-0.3]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest]
+        os: [ubuntu-24.04, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -35,7 +33,7 @@ jobs:
           ditto -c -k --keepParent HearthDesk.app HearthDesk-macos-$(uname -m).zip
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-${{ runner.os }}
+          name: desktop-${{ matrix.os }}
           path: HearthDesk-*
           if-no-files-found: error
   viewer:
@@ -46,7 +44,7 @@ jobs:
           - os: ubuntu-24.04
             target: aarch64-linux-android
             platform: android
-          - os: macos-latest
+          - os: macos-26
             target: aarch64-apple-ios
             platform: ios
     runs-on: ${{ matrix.os }}
@@ -86,11 +84,14 @@ jobs:
           cargo build --locked --release --lib --target aarch64-apple-ios
           cp target/aarch64-apple-ios/release/libhearthdesk.a viewer/ios/
           cd viewer
-          echo 'OTHER_LDFLAGS = $(inherited) -force_load $(PROJECT_DIR)/libhearthdesk.a -framework Security -framework SystemConfiguration' >> ios/Flutter/Release.xcconfig
+          echo >> ios/Flutter/Release.xcconfig
+          echo "STRIP_INSTALLED_PRODUCT = NO" >> ios/Flutter/Release.xcconfig
+          echo 'OTHER_LDFLAGS = $(inherited) "$(PROJECT_DIR)/libhearthdesk.a" -Wl,-export_dynamic -Wl,-u,_hd_connect -Wl,-u,_hd_close -Wl,-u,_hd_approve -Wl,-u,_hd_poll -Wl,-u,_hd_text -Wl,-u,_hd_width -Wl,-u,_hd_height -Wl,-u,_hd_pixels -framework Security -framework SystemConfiguration' >> ios/Flutter/Release.xcconfig
           /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Connect to an approved PC on your home Wi-Fi." ios/Runner/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName HearthDesk" ios/Runner/Info.plist
           flutter build ios --release --no-codesign --build-name 0.3.0 --build-number 3
-          nm -gU build/ios/iphoneos/Runner.app/Runner | grep _hd_connect
+          nm -gU build/ios/iphoneos/Runner.app/Runner > ../symbols.txt
+          for symbol in close connect approve poll text width height pixels; do grep "_hd_$symbol" ../symbols.txt; done
           ditto -c -k --keepParent build/ios/iphoneos/Runner.app ../HearthDesk-ios-unsigned.zip
       - uses: actions/upload-artifact@v4
         with:

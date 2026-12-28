@@ -18,6 +18,7 @@
 - Added an illustrated home panel, responsive button motion, incoming-request transitions, a countdown bar and a Reduce motion option.
 - Added preview desktop clients for macOS and Linux. Linux hosting needs one X11 monitor. Wayland can view by IP.
 - Added Android and iOS viewers with pinch zoom and panning. The desktop host shows a view-only prompt and rejects control messages for those sessions.
+- Added manual GitHub builds for Linux, both Mac architectures and ARM64 mobile viewers. The iOS packaging step checks all eight native viewer functions.
 
 ### Verification
 
