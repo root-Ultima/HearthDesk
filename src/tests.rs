@@ -1,4 +1,5 @@
 use super::*;
+static INPUT_TEST: Mutex<()> = Mutex::new(());
 use std::io::Write;
 #[test]
 fn private_subnet_only() {
@@ -148,6 +149,8 @@ fn desktop_loopback() {
 }
 #[test]
 fn controls_and_release() {
+    let _guard = INPUT_TEST.lock().unwrap();
+    win::SENT.lock().unwrap().clear();
     let ctx = Context::default();
     let mut d = ui::Desk::new(&ctx);
     let mut i = InputState::default();
@@ -508,4 +511,108 @@ fn independent_viewer_identity() {
         }
     }
     assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn short_chord_and_drag_outside_viewer() {
+    let mut d = ui::Desk::new(&Context::default());
+    let mut i = InputState::default();
+    i.focused = true;
+    let r = Rect::from_min_size(pos2(10., 10.), vec2(100., 100.));
+    i.events = vec![
+        Event::Key {
+            key: Key::S,
+            physical_key: Some(Key::S),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::CTRL,
+        },
+        Event::Key {
+            key: Key::S,
+            physical_key: Some(Key::S),
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::CTRL,
+        },
+        Event::PointerButton {
+            pos: r.center(),
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+        Event::PointerButton {
+            pos: pos2(300., 300.),
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    let mut q = vec![];
+    d.events(&i, r, &mut q);
+    assert_eq!(
+        &q[..4],
+        &[
+            [4, 17, 1, 0, 0],
+            [4, 83, 1, 0, 0],
+            [4, 83, 0, 0, 0],
+            [4, 17, 0, 0, 0]
+        ]
+    );
+    assert_eq!(&q[6..], &[[1, 255, 255, 255, 255], [2, 0, 0, 0, 0]]);
+}
+
+#[test]
+fn blocked_input_retries_release_without_replaying_click() {
+    let _guard = INPUT_TEST.lock().unwrap();
+    win::SENT.lock().unwrap().clear();
+    let mut held = win::Held::default();
+    held.apply(&[4, 65, 1, 0, 0]).unwrap();
+    win::DENY.with(|v| v.set(true));
+    held.apply(&[4, 65, 0, 0, 0]).unwrap();
+    held.apply(&[2, 0, 1, 0, 0]).unwrap();
+    assert!(held.blocked);
+    win::DENY.with(|v| v.set(false));
+    held.apply(&[1, 0, 1, 0, 2]).unwrap();
+    assert!(!held.blocked);
+    drop(held);
+    assert_eq!(
+        *win::SENT.lock().unwrap(),
+        vec![(0, 65, 0), (0, 65, 2), (32769, 1, 2)]
+    );
+}
+
+#[test]
+fn recovery_discards_blind_input_and_resumes_after_refresh() {
+    let _guard = INPUT_TEST.lock().unwrap();
+    win::SENT.lock().unwrap().clear();
+    let (mut h, mut v) = links();
+    let a = session(true, &h);
+    a.state.lock().unwrap().visible = Some(Instant::now());
+    let x = a.clone();
+    let j = thread::spawn(move || {
+        win::DISPLAY_TEST.with(|v| v.set(true));
+        let _ = x.share(&mut h);
+    });
+    let paused = v.frame().unwrap();
+    assert_eq!(&paused[paused.len() - 4..], &CAPTURE_PAUSED);
+    let first = codec::unpack(&paused[..paused.len() - 4], [0, 0]).unwrap();
+    assert_eq!(first.size, [1, 1]);
+    v.send(&[9, 1, 4, 65, 1, 0, 0]).unwrap();
+    let restored = v.frame().unwrap();
+    assert_eq!(
+        codec::unpack(&restored[..restored.len() - 4], first.size)
+            .unwrap()
+            .size,
+        [8, 8]
+    );
+    v.send(&[9, 1]).unwrap();
+    let _ = v.frame().unwrap();
+    v.send(&[9, 1, 4, 66, 1, 0, 0, 4, 66, 0, 0, 0]).unwrap();
+    let now = Instant::now();
+    while win::SENT.lock().unwrap().len() < 2 && now.elapsed() < ms(500) {
+        thread::sleep(ms(5))
+    }
+    a.end();
+    j.join().unwrap();
+    assert_eq!(*win::SENT.lock().unwrap(), vec![(0, 66, 0), (0, 66, 2)]);
 }

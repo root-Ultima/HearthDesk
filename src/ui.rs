@@ -285,7 +285,7 @@ impl Desk {
             );
             ui.label(RichText::new("HearthDesk").size(26.).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.colored_label(MUTED, "v0.4.1");
+                ui.colored_label(MUTED, "v0.4.2");
                 ui.colored_label(
                     if !self.paused && self.listen.is_some() && !self.ips.is_empty() {
                         GREEN
@@ -539,7 +539,7 @@ impl Desk {
         });
         if !self.full {
             ui.horizontal_wrapped(|ui| {
-                if button(ui, "Disconnect", RED) {
+                if button(ui, "Disconnect", RED) && ui.input(|i| i.pointer.primary_clicked()) {
                     s.end()
                 }
                 ui.colored_label(GREEN, s.ip.to_string());
@@ -559,7 +559,8 @@ impl Desk {
                 if ui
                     .button("Full screen   F11")
                     .on_hover_text("F11 to return · F12 to disconnect")
-                    .clicked()
+                    .clicked_by(PointerButton::Primary)
+                    && ui.input(|i| i.pointer.primary_clicked())
                 {
                     toggle = true
                 }
@@ -598,7 +599,32 @@ impl Desk {
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                 Color32::WHITE,
             );
-            if st.cursor != [255; 4] && !ui.rect_contains_pointer(r) {
+            if st.cursor == CAPTURE_PAUSED {
+                self.drag = [false; 3];
+                self.mods = [false; 3];
+                ui.painter().text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    "Waiting for the host display to return…",
+                    FontId::proportional(17.),
+                    GOLD,
+                );
+                return;
+            }
+            if st.cursor == INPUT_BLOCKED {
+                let toast = Rect::from_center_size(
+                    r.center_top() + vec2(0., 23.),
+                    vec2(r.width().min(430.), 36.),
+                );
+                ui.painter().rect_filled(toast, 7., CARD);
+                ui.painter().text(
+                    toast.center(),
+                    Align2::CENTER_CENTER,
+                    "Windows blocked input. Return to a standard window.",
+                    FontId::proportional(14.),
+                    GOLD,
+                );
+            } else if st.cursor != [255; 4] && !ui.rect_contains_pointer(r) {
                 let [a, b, c, d] = st.cursor;
                 let pos = r.min
                     + r.size()
@@ -848,12 +874,6 @@ impl Desk {
             return;
         }
         let m = i.modifiers;
-        for (j, on) in [m.shift, m.ctrl, m.alt].into_iter().enumerate() {
-            if self.mods[j] != on {
-                self.mods[j] = on;
-                q.push([4, 16 + j as u8, on as u8, 0, 0])
-            }
-        }
         for e in &i.events {
             if q.len() > 500 {
                 q.clear();
@@ -861,6 +881,12 @@ impl Desk {
                 self.drag = [false; 3];
                 self.mods = [false; 3];
                 break;
+            }
+            if let Event::Key { modifiers, .. }
+            | Event::PointerButton { modifiers, .. }
+            | Event::MouseWheel { modifiers, .. } = e
+            {
+                self.sync_modifiers(*modifiers, q);
             }
             match *e {
                 Event::PointerMoved(p) if r.contains(p) || self.drag.contains(&true) => {
@@ -910,10 +936,24 @@ impl Desk {
                         [4, 17, 1, 0, 0],
                         [4, v, 1, 0, 0],
                         [4, v, 0, 0, 0],
-                        [4, 17, m.ctrl as u8, 0, 0],
+                        [4, 17, self.mods[1] as u8, 0, 0],
                     ]);
                 }
                 _ => {}
+            }
+        }
+        if q.len() <= 507 {
+            self.sync_modifiers(m, q);
+        }
+    }
+    fn sync_modifiers(&mut self, m: Modifiers, q: &mut Vec<[u8; 5]>) {
+        for (j, on) in [m.shift, m.ctrl || m.mac_cmd, m.alt]
+            .into_iter()
+            .enumerate()
+        {
+            if self.mods[j] != on {
+                self.mods[j] = on;
+                q.push([4, 16 + j as u8, on as u8, 0, 0])
             }
         }
     }

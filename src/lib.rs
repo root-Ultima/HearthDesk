@@ -10,6 +10,10 @@ use std::{
 };
 mod access;
 mod codec;
+// Real cursor coordinates are strictly below 65535 on both axes.
+// Older 0.4 viewers render these status markers at the edge of the screen.
+const CAPTURE_PAUSED: [u8; 4] = [255, 255, 255, 253];
+const INPUT_BLOCKED: [u8; 4] = [255, 255, 255, 254];
 #[cfg(windows)]
 mod dx;
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -153,6 +157,8 @@ impl Session {
         let pending = std::sync::atomic::AtomicUsize::new(0);
         let closed = AtomicBool::new(false);
         let wake = thread::current();
+        let recovering = AtomicBool::new(false);
+        let blocked = AtomicBool::new(false);
         let mut control = || -> Res<()> {
             let mut held = win::Held::default();
             loop {
@@ -164,6 +170,10 @@ impl Session {
                     || (cmd.len() - 2) % 5 != 0
                 {
                     return Err("Invalid controls".into());
+                }
+                let suspended = recovering.load(SeqCst);
+                if suspended {
+                    held.apply(&[5, 0, 0, 0, 0])?;
                 }
                 if cmd[1] > 0 {
                     pending
@@ -186,7 +196,12 @@ impl Session {
                     }
                     for p in cmd[2..].chunks_exact(5) {
                         self.check()?;
-                        held.apply(p)?
+                        if suspended || recovering.load(SeqCst) {
+                            break;
+                        }
+                        held.apply(p)?;
+                        #[cfg(windows)]
+                        blocked.store(held.blocked, SeqCst);
                     }
                 }
             }
@@ -208,6 +223,8 @@ impl Session {
                 let mut last = Instant::now();
                 let mut cursor = None;
                 let mut waiting_since = None;
+                let mut interrupted = None;
+                let mut wait_for_refresh = false;
                 loop {
                     self.check()?;
                     if closed.load(SeqCst) {
@@ -237,7 +254,11 @@ impl Session {
                         thread::park_timeout(next.saturating_duration_since(Instant::now()));
                         continue;
                     }
-                    if pending.load(SeqCst) >= 2 {
+                    if wait_for_refresh && pending.load(SeqCst) == 0 {
+                        recovering.store(false, SeqCst);
+                        wait_for_refresh = false;
+                    }
+                    if wait_for_refresh || pending.load(SeqCst) >= 2 {
                         let wait = waiting_since.get_or_insert_with(Instant::now);
                         if wait.elapsed() > ms(4000) {
                             return Err("Viewer stopped acknowledging frames".into());
@@ -248,8 +269,43 @@ impl Session {
                     let now = Instant::now();
                     let budget_start = waiting_since.take().unwrap_or(now);
                     next = (next + Duration::from_micros(16667)).max(now + ms(1));
-                    let frame = capture.get_or_insert_with(win::Capture::new).read()?;
-                    let pos = win::cursor();
+                    let read = capture.get_or_insert_with(win::Capture::new).read();
+                    let (frame, pos) = match read {
+                        Err(e) if cfg!(windows) => {
+                            if interrupted.get_or_insert(now).elapsed() > ms(45000) {
+                                return Err(e);
+                            }
+                            recovering.store(true, SeqCst);
+                            capture = None;
+                            next = Instant::now() + ms(250);
+                            (
+                                Some(codec::Screen {
+                                    size: [1, 1],
+                                    bgra: vec![0, 0, 0, 255],
+                                }),
+                                CAPTURE_PAUSED,
+                            )
+                        }
+                        Err(e) => return Err(e),
+                        Ok(frame) => {
+                            if interrupted.is_some() {
+                                if frame.is_none() {
+                                    continue;
+                                }
+                                interrupted = None;
+                                wait_for_refresh = true;
+                                enc = codec::Encoder::default();
+                            }
+                            (
+                                frame,
+                                if blocked.load(SeqCst) {
+                                    INPUT_BLOCKED
+                                } else {
+                                    win::cursor()
+                                },
+                            )
+                        }
+                    };
                     let mut data = enc.encode(frame.as_ref(), rate.quality())?;
                     if data.len() == 4 && cursor == Some(pos) && last.elapsed() < ms(400) {
                         continue;
@@ -314,6 +370,9 @@ impl Session {
                     bytes += data.len();
                     let mut st = self.state.lock().unwrap();
                     st.cursor = cursor.try_into()?;
+                    if st.cursor == CAPTURE_PAUSED {
+                        st.inputs.clear();
+                    }
                     if !update.patches.is_empty() {
                         st.image.get_or_insert_with(Default::default).merge(update)
                     }

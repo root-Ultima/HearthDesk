@@ -96,23 +96,44 @@ fn fallback() -> Res<codec::Screen> {
         bgra: pixels,
     })
 }
+#[cfg(test)]
+thread_local! {pub static DISPLAY_TEST:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 pub struct Capture {
     dx: Option<dx::Capture>,
     first: bool,
+    retry_dx: Instant,
 }
 impl Capture {
     pub fn new() -> Self {
         Self {
             dx: dx::Capture::new().ok(),
             first: true,
+            retry_dx: Instant::now() + ms(2500),
         }
     }
     pub fn read(&mut self) -> Res<Option<codec::Screen>> {
+        #[cfg(test)]
+        if DISPLAY_TEST.with(|v| v.get()) {
+            thread_local! {static FAILED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+            if !FAILED.with(|v| v.replace(true)) {
+                return Err("Test display change".into());
+            }
+            return Ok(Some(codec::Screen {
+                size: [8, 8],
+                bgra: vec![0; 256],
+            }));
+        }
+        if self.dx.is_none() && Instant::now() >= self.retry_dx {
+            self.dx = dx::Capture::new().ok();
+            self.first = true;
+            self.retry_dx = Instant::now() + ms(2500);
+        }
         if let Some(dx) = &self.dx {
             if let Ok(frame) = dx.read(self.first) {
                 self.first = false;
                 return Ok(frame);
             }
+            self.retry_dx = Instant::now() + ms(2500);
             self.dx = None
         }
         fallback().map(Some)
@@ -145,8 +166,9 @@ pub fn escape() -> bool {
 pub struct Held {
     keys: Vec<u16>,
     buttons: [bool; 3],
+    pub blocked: bool,
 }
-fn mouse(flags: u32, x: i32, y: i32, data: u32) {
+fn mouse(flags: u32, x: i32, y: i32, data: u32) -> bool {
     unsafe {
         let mut i = INPUT {
             r#type: INPUT_MOUSE,
@@ -159,10 +181,10 @@ fn mouse(flags: u32, x: i32, y: i32, data: u32) {
             mouseData: data,
             ..Default::default()
         };
-        submit(i);
+        submit(i)
     }
 }
-fn key(v: u16, on: bool) {
+fn key(v: u16, on: bool) -> bool {
     unsafe {
         let mut i = INPUT {
             r#type: INPUT_KEYBOARD,
@@ -178,7 +200,7 @@ fn key(v: u16, on: bool) {
             dwFlags: ext | if on { 0 } else { KEYEVENTF_KEYUP },
             ..Default::default()
         };
-        submit(i);
+        submit(i)
     }
 }
 const DOWN: [u32; 3] = [
@@ -191,7 +213,12 @@ impl Held {
         if p.len() != 5 {
             return Err("Bad input".into());
         }
-        match p[0] {
+        // A failed key-up must remain tracked. Retry releases only, never replay
+        // a rejected press or click into a different foreground window.
+        if self.blocked && !self.release() {
+            return Ok(());
+        }
+        let accepted = match p[0] {
             1 => mouse(
                 MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
                 u16::from_be_bytes([p[1], p[2]]) as _,
@@ -201,55 +228,72 @@ impl Held {
             2 if p[1] < 3 => {
                 let b = p[1] as usize;
                 let on = p[2] != 0;
-                if on != self.buttons[b] {
-                    mouse(DOWN[b] << (!on as u32), 0, 0, 0);
+                if on == self.buttons[b] {
+                    return Ok(());
+                }
+                let sent = mouse(DOWN[b] << (!on as u32), 0, 0, 0);
+                if sent {
                     self.buttons[b] = on
                 }
+                sent
             }
             3 => mouse(MOUSEEVENTF_WHEEL, 0, 0, (p[1] as i8 as i32 * 120) as _),
             4 if matches!(p[1],8|9|13|16..=18|27|32..=40|45..=46|48..=57|65..=90|112..=122|186..=192|219..=222) =>
             {
                 let v = p[1] as u16;
-                if p[2] != 0 {
-                    if !self.keys.contains(&v) {
-                        self.keys.push(v)
-                    }
-                    key(v, true)
-                } else if self.keys.contains(&v) {
-                    self.keys.retain(|x| *x != v);
-                    key(v, false)
+                let on = p[2] != 0;
+                if !on && !self.keys.contains(&v) {
+                    return Ok(());
                 }
+                let sent = key(v, on);
+                if sent {
+                    if on {
+                        if !self.keys.contains(&v) {
+                            self.keys.push(v)
+                        }
+                    } else {
+                        self.keys.retain(|x| *x != v)
+                    }
+                }
+                sent
             }
-            5 => self.release(),
+            5 => {
+                if !self.release() {
+                    self.blocked = true;
+                }
+                return Ok(());
+            }
             _ => return Err("Unsupported input".into()),
-        }
+        };
+        self.blocked = !accepted;
         Ok(())
     }
-    fn release(&mut self) {
-        for v in self.keys.drain(..) {
-            key(v, false)
-        }
+    fn release(&mut self) -> bool {
+        self.keys.retain(|v| !key(*v, false));
         for (i, b) in self.buttons.iter_mut().enumerate() {
-            if *b {
-                mouse(DOWN[i] << 1, 0, 0, 0);
+            if *b && mouse(DOWN[i] << 1, 0, 0, 0) {
                 *b = false
             }
         }
+        self.keys.is_empty() && !self.buttons.contains(&true)
     }
 }
 impl Drop for Held {
     fn drop(&mut self) {
-        self.release()
+        self.release();
     }
 }
 #[cfg(not(test))]
-unsafe fn submit(i: INPUT) {
-    SendInput(1, &i, size_of::<INPUT>() as _);
+unsafe fn submit(i: INPUT) -> bool {
+    SendInput(1, &i, size_of::<INPUT>() as _) == 1
 }
 #[cfg(test)]
 pub static SENT: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
 #[cfg(test)]
-unsafe fn submit(i: INPUT) {
+unsafe fn submit(i: INPUT) -> bool {
+    if DENY.with(|v| v.get()) {
+        return false;
+    }
     SENT.lock().unwrap().push(if i.r#type == INPUT_MOUSE {
         let m = i.Anonymous.mi;
         (m.dwFlags, m.dx as u32, m.dy as u32)
@@ -257,4 +301,7 @@ unsafe fn submit(i: INPUT) {
         let k = i.Anonymous.ki;
         (0, k.wVk as u32, k.dwFlags)
     });
+    true
 }
+#[cfg(test)]
+thread_local! {pub static DENY:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}

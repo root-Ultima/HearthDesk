@@ -16,7 +16,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Update the computer you share to 0.4.1.** Existing 0.4.0 viewers and device permissions still work. Leave HearthDesk running on the host. Keep the computer awake, signed in and unlocked on your trusted home network.
+> **Update both desktops to 0.4.2 for control recovery.** Existing 0.4.0 viewers and device permissions still work. Leave HearthDesk running on the host. Keep the computer awake, signed in and unlocked on your trusted home network.
 
 ## Choose your device
 
@@ -65,6 +65,8 @@ The desktop viewer reports resolution, changed frames per second and network thr
 - **Missing host** — check that both devices run the same version. Guest Wi-Fi can isolate clients. Manual IP skips discovery only.
 - **Hosting off** — close duplicate instances and check whether another application uses port 48572.
 - **Missing device** — resume hosting, dismiss any older candidate and try connecting again. One new device is shown at a time.
+- **Display interrupted** — a Windows host retries temporary capture errors for up to 45 seconds. The picture goes blank and input is discarded until a fresh frame is acknowledged. If the session times out, reconnect after the display returns.
+- **Windows blocked input** — return to a regular window on the host. [Windows restricts input to higher-privilege windows](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput). The warning reports failed input delivery and cannot identify the exact reason. Handle secure prompts locally. HearthDesk never elevates itself.
 - **Keyboard input** — focus the viewer. Some system shortcuts stay local. Matching US layouts work best.
 
 </details>

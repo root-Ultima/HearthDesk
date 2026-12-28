@@ -2,6 +2,15 @@
 
 [Download the latest release](https://github.com/root-Ultima/HearthDesk/releases/latest) · [Setup and troubleshooting](README.md)
 
+## [0.4.2](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.4.2) · 2026-12-28
+
+### Control recovery during display changes
+
+- Keep the encrypted session open for up to 45 seconds when Windows temporarily loses screen capture. HearthDesk blanks the picture, discards input and waits for the viewer to acknowledge a fresh frame before accepting controls again.
+- Retry hardware capture after a display switch. Report rejected Windows input in the desktop viewer and retry pending key or button releases without replaying rejected clicks.
+- Preserve modifier timing for fast shortcuts and prevent keyboard activation of the viewer’s Disconnect and Full screen buttons during remote typing.
+- Update both desktops for the full fix. Existing device permissions and 0.4.0 mobile viewers still work. Protected desktops and higher-privilege windows can still block control.
+
 ## [0.4.1](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.4.1) · 2026-12-28
 
 ### Reconnect without returning to the host
