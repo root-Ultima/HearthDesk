@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -46,7 +46,7 @@ jobs:
           - os: ubuntu-24.04
             target: aarch64-linux-android
             platform: android
-          - os: macos-15
+          - os: macos-latest
             target: aarch64-apple-ios
             platform: ios
     runs-on: ${{ matrix.os }}
@@ -68,6 +68,7 @@ jobs:
           dart format viewer/lib/main.dart
           cd viewer
           flutter analyze lib --no-fatal-infos
+          dart format lib/main.dart
       - if: runner.os == 'Linux'
         run: |
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
@@ -77,8 +78,9 @@ jobs:
           sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET" />' viewer/android/app/src/main/AndroidManifest.xml
           sed -i 's/android:label="hearthdesk"/android:label="HearthDesk"/' viewer/android/app/src/main/AndroidManifest.xml
           cd viewer
-          flutter build apk --debug --target-platform android-arm64 --build-name 0.3.0 --build-number 3
-          cp build/app/outputs/flutter-apk/app-debug.apk ../HearthDesk-android-arm64-debug.apk
+          flutter build apk --release --target-platform android-arm64 --build-name 0.3.0 --build-number 3
+          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep libhearthdesk.so
+          cp build/app/outputs/flutter-apk/app-release.apk ../HearthDesk-android-arm64-test.apk
       - if: runner.os == 'macOS'
         run: |
           cargo build --locked --release --lib --target aarch64-apple-ios
@@ -86,6 +88,7 @@ jobs:
           cd viewer
           echo 'OTHER_LDFLAGS = $(inherited) -force_load $(PROJECT_DIR)/libhearthdesk.a -framework Security -framework SystemConfiguration' >> ios/Flutter/Release.xcconfig
           /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string Connect to an approved PC on your home Wi-Fi." ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName HearthDesk" ios/Runner/Info.plist
           flutter build ios --release --no-codesign --build-name 0.3.0 --build-number 3
           nm -gU build/ios/iphoneos/Runner.app/Runner | grep _hd_connect
           ditto -c -k --keepParent build/ios/iphoneos/Runner.app ../HearthDesk-ios-unsigned.zip

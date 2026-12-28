@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- Added animated connection feedback, a new illustrated home screen, reduced motion, live stream statistics and an F11 fullscreen toggle.
+- Enforced viewer-only permissions on the host for mobile requests. Linux hosting requires one X11 monitor. Wayland supports viewing only.
+
 - Added 4K desktop tiles, a 60 Hz capture target, lossless detail refresh, independent input delivery and Windows Desktop Duplication with a GDI fallback.
 - Added macOS and Linux X11 desktop builds and view-only Android and iOS clients for testing. The new protocol requires matching 0.3 builds on both devices.
 

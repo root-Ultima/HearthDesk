@@ -82,6 +82,11 @@ impl Capture {
         let (conn, n) = self.0.as_ref().ok_or("X11 unavailable")?;
         let root = &conn.setup().roots[*n];
         let g = conn.get_geometry(root.root)?.reply()?;
+        use x11rb::protocol::randr::ConnectionExt as _;
+        let monitors = conn.randr_get_monitors(root.root, true)?.reply()?.monitors;
+        if monitors.len() != 1 || monitors[0].width != g.width || monitors[0].height != g.height {
+            return Err("Share a single X11 monitor only".into());
+        }
         let size = [g.width as usize, g.height as usize];
         if !codec::valid(size)
             || conn.setup().image_byte_order != ImageOrder::LSB_FIRST
@@ -170,8 +175,12 @@ impl Held {
         }
         if self.device.is_none() {
             self.device = Some(
-                Enigo::new(&Settings::default())
-                    .map_err(|_| "Allow Accessibility permissions for control")?,
+                Enigo::new(&Settings {
+                    #[cfg(target_os = "linux")]
+                    linux_delay: 0,
+                    ..Default::default()
+                })
+                .map_err(|_| "Allow Accessibility permissions for control")?,
             )
         }
         let d = self.device.as_mut().unwrap();

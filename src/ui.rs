@@ -42,22 +42,122 @@ pub fn icon() -> IconData {
         height: 64,
     }
 }
+fn reduced(ui: &Ui) -> bool {
+    ui.data(|d| d.get_temp::<bool>(Id::new("reduce")).unwrap_or(false))
+}
 fn button(ui: &mut Ui, name: &str, c: Color32) -> bool {
-    ui.add(
-        Button::new(
-            RichText::new(format!("  {name}  "))
-                .strong()
-                .size(16.)
-                .color(if c == GREEN { PAPER } else { INK }),
-        )
-        .fill(c)
-        .corner_radius(8)
-        .min_size(vec2(110., 40.)),
-    )
-    .on_hover_cursor(CursorIcon::PointingHand)
-    .clicked()
+    let font = FontId::proportional(16.);
+    let text = ui
+        .painter()
+        .layout_no_wrap(name.into(), font, if c == GREEN { PAPER } else { INK });
+    let (r, response) =
+        ui.allocate_exact_size(vec2((text.size().x + 34.).max(112.), 40.), Sense::click());
+    let enabled = ui.is_enabled();
+    let focused = enabled && (response.hovered() || response.has_focus());
+    let duration = if reduced(ui) { 0. } else { 0.14 };
+    let hot = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("over"), focused, duration);
+    let press = ui.ctx().animate_bool_with_time(
+        response.id.with("press"),
+        response.is_pointer_button_down_on(),
+        duration * 0.55,
+    );
+    let boxr = Rect::from_center_size(r.center(), r.size() * (1. - 0.04 * press));
+    let color = c.lerp_to_gamma(Color32::WHITE, 0.13 * hot);
+    let paint = ui.painter();
+    if hot > 0. {
+        paint.rect_filled(boxr.expand(3. * hot), 12., c.gamma_multiply(0.19 * hot));
+    }
+    paint.rect_filled(boxr, 9., color);
+    if response.has_focus() || c == CARD {
+        paint.rect_stroke(
+            boxr,
+            9.,
+            Stroke::new(1f32, if response.has_focus() { INK } else { MUTED }),
+            StrokeKind::Inside,
+        );
+    }
+    paint.galley(boxr.center() - text.size() * 0.5, text, INK);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+fn signal(ui: &mut Ui, active: bool) {
+    let (r, _) = ui.allocate_exact_size(vec2(28., 26.), Sense::hover());
+    let dot = r.center();
+    let color = if active { GREEN } else { GOLD };
+    if !reduced(ui) {
+        let t = ui.input(|i| (i.time / 2.).fract() as f32);
+        ui.painter().circle_stroke(
+            dot,
+            5. + 8. * t,
+            Stroke::new(1.6f32, color.gamma_multiply(0.72 * (1. - t))),
+        );
+        ui.ctx().request_repaint_after(ms(32));
+    }
+    ui.painter().circle_filled(dot, 4f32, color);
+}
+fn landscape(ui: &mut Ui, r: Rect) {
+    let p = ui.painter_at(r);
+    let at = |x: f32, y: f32| pos2(r.right() - x, r.bottom() - y);
+    let moon = at(65., 76.);
+    for (size, a) in [(32., 0.04), (24., 0.09), (15., 1.)] {
+        p.circle_filled(moon, size, GOLD.gamma_multiply(a));
+    }
+    for (x, y) in [
+        (37., 59.),
+        (105., 85.),
+        (125., 72.),
+        (151., 90.),
+        (23., 87.),
+    ] {
+        p.circle_filled(at(x, y), 1.2, INK);
+    }
+    for (x, h, w, c) in [
+        (110., 68., 77., Color32::from_rgb(41, 86, 100)),
+        (44., 58., 74., Color32::from_rgb(34, 75, 88)),
+        (90., 45., 98., Color32::from_rgb(18, 49, 58)),
+    ] {
+        p.add(Shape::convex_polygon(
+            vec![at(x + w, 0.), at(x, h), at(x - w, 0.)],
+            c,
+            Stroke::NONE,
+        ));
+    }
+    for (x, h) in [
+        (27., 67.),
+        (43., 50.),
+        (131., 46.),
+        (155., 28.),
+        (116., 34.),
+    ] {
+        for j in 0..3 {
+            let y = h - j as f32 * h * 0.25;
+            let w = h * 0.16 + j as f32 * 2.;
+            p.add(Shape::convex_polygon(
+                vec![at(x, y), at(x - w, y - h * 0.53), at(x + w, y - h * 0.53)],
+                PAPER,
+                Stroke::NONE,
+            ));
+        }
+    }
+    p.rect_filled(Rect::from_two_pos(at(99., 26.), at(60., 0.)), 1., PAPER);
+    p.add(Shape::convex_polygon(
+        vec![at(105., 24.), at(79., 45.), at(54., 24.)],
+        PAPER,
+        Stroke::NONE,
+    ));
+    for x in [70., 85.] {
+        p.rect_filled(Rect::from_two_pos(at(x, 17.), at(x - 6., 9.)), 1., GOLD);
+    }
+    p.line_segment([at(105., 24.), at(79., 45.)], Stroke::new(2f32, GREEN));
+    p.line_segment([at(79., 45.), at(54., 24.)], Stroke::new(2f32, GREEN));
 }
 pub struct Desk {
+    reduce: bool,
+    full: bool,
+    entered: Instant,
+    phase: u8,
     name: String,
     peers: net::List,
     listen: Option<TcpListener>,
@@ -96,15 +196,26 @@ impl Desk {
         style.spacing.item_spacing = vec2(10., 9.);
         style.spacing.interact_size.y = 26.;
         ctx.set_style(style);
-        let name = clean(&std::env::var("COMPUTERNAME").unwrap_or("Windows PC".into()));
+        let name = clean(
+            &std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| std::env::consts::OS.into()),
+        );
         let peers = net::List::default();
-        let listen = TcpListener::bind((Ipv4Addr::UNSPECIFIED, net::PORT))
-            .and_then(|s| {
-                s.set_nonblocking(true)?;
-                Ok(s)
-            })
-            .ok();
-        let warn = if listen.is_none() {
+        let wayland = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let listen = if wayland {
+            None
+        } else {
+            TcpListener::bind((Ipv4Addr::UNSPECIFIED, net::PORT))
+                .and_then(|s| {
+                    s.set_nonblocking(true)?;
+                    Ok(s)
+                })
+                .ok()
+        };
+        let warn = if wayland {
+            "Viewer only on Wayland. Sign in with X11 to share your screen."
+        } else if listen.is_none() {
             "Port 48572 is busy or blocked. Close other copies of HearthDesk and reopen this one."
         } else if net::discover(peers.clone(), name.clone()).is_err() {
             "Discovery unavailable. Use a private IP address."
@@ -113,6 +224,10 @@ impl Desk {
         }
         .into();
         Self {
+            reduce: false,
+            full: false,
+            entered: Instant::now(),
+            phase: 0,
             name,
             peers,
             listen,
@@ -183,6 +298,7 @@ impl Desk {
                         "Ready on LAN"
                     },
                 );
+                signal(ui, self.listen.is_some() && !self.ips.is_empty());
             });
         });
         ui.add_space(4.);
@@ -205,28 +321,48 @@ impl Desk {
                 });
             });
         }
-        panel(ui, CARD, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(MUTED, "THIS PC");
-                ui.label(RichText::new(&self.name).size(19.).strong());
-                ui.label(RichText::new(&self.ips).color(GREEN).size(18.).monospace());
-            });
-            ui.colored_label(
-                MUTED,
-                if self.listen.is_none() {
-                    "You can connect by IP. This window cannot receive requests."
-                } else {
-                    "To share this screen, leave HearthDesk open and approve a request here."
-                },
-            );
-        });
+        let area = Frame::new()
+            .fill(Color32::from_rgb(22, 48, 59))
+            .corner_radius(14)
+            .inner_margin(17)
+            .show(ui, |ui| {
+                let width = ui.available_width();
+                ui.set_min_width(width);
+                ui.set_min_height(76.);
+                ui.allocate_ui(vec2(width - 174., 76.), |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    ui.label(
+                        RichText::new(format!("THIS COMPUTER    /    {}", self.name))
+                            .size(13.)
+                            .color(MUTED),
+                    );
+                    ui.label(
+                        RichText::new(if self.ips.is_empty() {
+                            "Offline"
+                        } else {
+                            &self.ips
+                        })
+                        .size(23.)
+                        .monospace()
+                        .color(GREEN),
+                    );
+                    ui.label(if self.listen.is_none() {
+                        "Viewer only · Enter a host IP below."
+                    } else {
+                        "Keep this window open to approve requests."
+                    });
+                });
+            })
+            .response
+            .rect;
+        landscape(ui, area.shrink(2.));
         ui.add_space(5.);
         title(ui, "Control another PC");
         let peers = self.peers.lock().unwrap().clone();
         if peers.is_empty() && self.warn.is_empty() {
             panel(ui, CARD, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    signal(ui, true);
                     ui.label("Looking for nearby PCs…");
                 });
                 ui.colored_label(
@@ -310,16 +446,20 @@ impl Desk {
         });
         ui.add_space(4.);
         ui.separator();
-        if ui
-            .checkbox(&mut self.start, "Open HearthDesk at Windows sign-in")
-            .changed()
-        {
-            if let Err(e) = win::change(self.start) {
-                self.notice = e.to_string();
-                self.start = win::startup();
-                self.retry = None
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.reduce, "Reduce motion");
+            #[cfg(windows)]
+            if ui
+                .checkbox(&mut self.start, "Open HearthDesk at Windows sign-in")
+                .changed()
+            {
+                if let Err(e) = win::change(self.start) {
+                    self.notice = e.to_string();
+                    self.start = win::startup();
+                    self.retry = None
+                }
             }
-        }
+        });
     }
     fn pairing(&mut self, ui: &mut Ui, s: &Session) {
         let mut st = s.state.lock().unwrap();
@@ -342,20 +482,22 @@ impl Desk {
         title(ui, &format!("{}    {}", name, s.ip));
         if st.code.is_empty() {
             ui.horizontal(|ui| {
-                ui.spinner();
+                signal(ui, true);
                 ui.label("Opening an encrypted connection…");
             });
         } else {
             ui.add_space(6.);
             title(
                 ui,
-                if s.host {
+                if st.view_only {
+                    "Share your screen for viewing only?"
+                } else if s.host {
                     "Share your screen and controls?"
                 } else {
                     "Check the code on both PCs"
                 },
             );
-            ui.colored_label(MUTED,if s.host{"This person will see your primary screen and control your mouse and keyboard. Only allow someone you trust."}else{"On the other PC, open the incoming request. Both people must approve before the desktop appears."});
+            ui.colored_label(MUTED,if st.view_only{"The viewer can see your screen. Mouse and keyboard control are disabled."}else if s.host{"This person will see your primary screen and control your mouse and keyboard. Only allow someone you trust."}else{"On the other PC, open the incoming request. Both people must approve before the desktop appears."});
             panel(ui, CARD, |ui| {
                 let left =
                     60u64.saturating_sub(st.paired_at.map(|t| t.elapsed().as_secs()).unwrap_or(0));
@@ -370,13 +512,19 @@ impl Desk {
                         .size((ui.available_width() / 15.).min(32.)),
                 );
                 ui.label("Compare all five groups. Cancel if any group differs.");
+                let remaining = 1. - st.paired_at.map_or(0., |t| t.elapsed().as_secs_f32() / 60.);
+                ui.add(
+                    ProgressBar::new(remaining.max(0.))
+                        .desired_height(4.)
+                        .fill(if left > 10 { GREEN } else { GOLD }),
+                );
             });
             if st.peer_ready {
                 ui.colored_label(GREEN, "The other PC has confirmed.");
             }
             if st.approved {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    signal(ui, true);
                     ui.label(if s.host {
                         "Waiting for the viewer to confirm…"
                     } else {
@@ -391,7 +539,9 @@ impl Desk {
                 ui.add_enabled_ui(self.compare, |ui| {
                     if button(
                         ui,
-                        if s.host {
+                        if st.view_only {
+                            "Allow viewing only"
+                        } else if s.host {
                             "Allow screen and control"
                         } else {
                             "Confirm and connect"
@@ -409,13 +559,53 @@ impl Desk {
         }
     }
     fn viewer(&mut self, ui: &mut Ui, s: &Session) {
-        ui.horizontal(|ui| {
-            if button(ui, "Disconnect", RED) {
-                s.end()
-            }
-            ui.strong(format!("Viewing   {}", s.ip));
-            ui.label("F12 to stop");
+        let mut toggle = ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Key {
+                        key: Key::F11,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })
         });
+        if !self.full {
+            ui.horizontal_wrapped(|ui| {
+                if button(ui, "Disconnect", RED) {
+                    s.end()
+                }
+                ui.colored_label(GREEN, s.ip.to_string());
+                if let Some(t) = &self.texture {
+                    let [w, h] = t.size();
+                    ui.label(format!("{w} × {h}"));
+                }
+                let stats = s.state.lock().unwrap().stats.clone();
+                ui.colored_label(
+                    MUTED,
+                    if stats == "0 fps  ·  0.0 Mb/s" {
+                        "Still"
+                    } else {
+                        &stats
+                    },
+                );
+                if ui
+                    .button("Full screen   F11")
+                    .on_hover_text("F11 to return · F12 to disconnect")
+                    .clicked()
+                {
+                    toggle = true
+                }
+                ui.small("F12 stops");
+            });
+        }
+        if toggle {
+            self.full = !self.full;
+            ui.ctx()
+                .send_viewport_cmd(ViewportCommand::Fullscreen(self.full))
+        }
         let mut st = s.state.lock().unwrap();
         st.repaint = Some(ui.ctx().clone());
         if let Some(img) = st.image.take() {
@@ -462,7 +652,7 @@ impl Desk {
                 }
             }
         } else {
-            ui.spinner();
+            signal(ui, true);
         }
     }
 }
@@ -483,6 +673,7 @@ impl Drop for Desk {
 impl eframe::App for Desk {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         use ViewportCommand as V;
+        ctx.data_mut(|d| d.insert_temp(Id::new("reduce"), self.reduce));
         if let Some(listener) = &self.listen {
             if let Ok((sock, SocketAddr::V4(a))) = listener.accept() {
                 if self.session.is_none() && net::allowed(*a.ip(), &net::interfaces()) {
@@ -506,6 +697,10 @@ impl eframe::App for Desk {
                 ctx.send_viewport_cmd(V::Title("HearthDesk".into()));
                 self.session = None;
                 self.texture = None;
+                if self.full {
+                    self.full = false;
+                    ctx.send_viewport_cmd(V::Fullscreen(false))
+                }
                 self.compare = false;
                 self.mods = [false; 3];
                 self.drag = [false; 3];
@@ -537,7 +732,7 @@ impl eframe::App for Desk {
             ctx.send_viewport_cmd(V::InnerSize(if bar {
                 vec2(460., 68.)
             } else {
-                vec2(670., 556.)
+                vec2(720., 564.)
             }));
             ctx.send_viewport_cmd(V::WindowLevel(if bar {
                 WindowLevel::AlwaysOnTop
@@ -551,10 +746,38 @@ impl eframe::App for Desk {
             });
         }
         ctx.request_repaint_after(ms(if active { 12 } else { 140 }));
-        let f = Frame::new()
-            .fill(PAPER)
-            .inner_margin(if active { 10 } else { 22 });
+        let phase = if active {
+            3
+        } else if let Some(s) = &self.session {
+            if s.state.lock().unwrap().code.is_empty() {
+                1
+            } else {
+                2
+            }
+        } else {
+            0
+        };
+        if phase != self.phase {
+            self.entered = Instant::now();
+            self.phase = phase;
+        }
+        let f = Frame::new().fill(PAPER).inner_margin(if self.full {
+            0
+        } else if active {
+            10
+        } else {
+            22
+        });
         CentralPanel::default().frame(f).show(ctx, |ui| {
+            if !self.reduce && !active && phase > 0 {
+                let t = (self.entered.elapsed().as_secs_f32() / 0.22).min(1.);
+                if t < 1. {
+                    let v = (1. - t).powi(3);
+                    ui.set_opacity(1. - 0.65 * v);
+                    ui.add_space(9. * v);
+                    ctx.request_repaint();
+                }
+            }
             if let Some(s) = self.session.clone() {
                 if ctx.input(|i| i.key_down(Key::F12))
                     || bar && (win::escape() || ctx.input(|i| i.viewport().minimized == Some(true)))
@@ -563,7 +786,11 @@ impl eframe::App for Desk {
                 }
                 if bar {
                     ui.horizontal_centered(|ui| {
-                        ui.colored_label(ALERT, RichText::new("SHARING").strong());
+                        let only = s.state.lock().unwrap().view_only;
+                        ui.colored_label(
+                            ALERT,
+                            RichText::new(if only { "VIEW ONLY" } else { "SHARING" }).strong(),
+                        );
                         ui.label(s.ip.to_string());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if button(ui, "Stop sharing   F12", RED) {
@@ -681,6 +908,9 @@ impl Desk {
                     pressed,
                     ..
                 } => {
+                    if key == Key::F11 {
+                        continue;
+                    }
                     if let Some(k) = vk(physical_key.unwrap_or(key)) {
                         q.push([4, k, pressed as u8, 0, 0])
                     }

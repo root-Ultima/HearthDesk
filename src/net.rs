@@ -131,10 +131,15 @@ impl Link {
         })
     }
     pub fn send(&mut self, b: &[u8]) -> Res<()> {
-        let mut out = [0; 65535];
+        let mut out = [0; 65537];
         for part in b.chunks(60000) {
-            let n = self.state.lock().unwrap().write_message(part, &mut out)?;
-            send_raw(&mut self.socket, &out[..n])?
+            let n = self
+                .state
+                .lock()
+                .unwrap()
+                .write_message(part, &mut out[2..])?;
+            out[..2].copy_from_slice(&(n as u16).to_be_bytes());
+            self.socket.write_all(&out[..2 + n])?
         }
         Ok(())
     }

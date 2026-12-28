@@ -36,6 +36,7 @@ struct State {
     code: String,
     paired_at: Option<Instant>,
     peer_ready: bool,
+    view_only: bool,
     approved: bool,
     active: bool,
     visible: Option<Instant>,
@@ -78,12 +79,12 @@ impl Session {
         thread::spawn(move || {
             let result = t.run(incoming);
             let mut st = t.state.lock().unwrap();
-            st.socket = None;
             st.done = Some(if t.stop.load(SeqCst) {
                 "Session stopped.".into()
             } else {
                 explain(t.ip, &st, result.err().as_deref())
             });
+            st.socket = None;
         });
         s
     }
@@ -112,19 +113,34 @@ impl Session {
     }
     fn pair(&self, l: &mut net::Link) -> Res<()> {
         let start = Instant::now();
+        let mut capability = None;
         loop {
             self.check()?;
             if start.elapsed() > ms(60000) {
                 return Err("Approval timed out".into());
             }
             let ok = self.state.lock().unwrap().approved;
-            l.send(&[ok as u8])?;
+            if cfg!(any(target_os = "android", target_os = "ios")) {
+                l.send(&[ok as u8, 2])?;
+            } else {
+                l.send(&[ok as u8])?;
+            }
             let answer = l.recv()?;
-            self.state.lock().unwrap().peer_ready = answer == [1];
-            match answer.as_slice() {
-                [1] if ok => break,
-                [0] | [1] => {}
+            let (ready, only) = match answer.as_slice() {
+                [v @ 0..=1] => (*v == 1, false),
+                [v @ 0..=1, 2] if self.host => (*v == 1, true),
                 _ => return Err("Invalid confirmation".into()),
+            };
+            if capability.replace(only).is_some_and(|old| old != only) {
+                return Err("Session permissions changed".into());
+            }
+            {
+                let mut st = self.state.lock().unwrap();
+                st.peer_ready = ready;
+                st.view_only = only;
+            }
+            if ready && ok {
+                break;
             }
             thread::sleep(ms(90))
         }
@@ -133,7 +149,9 @@ impl Session {
         Ok(())
     }
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[allow(deprecated)]
     fn share(&self, l: &mut net::Link) -> Res<()> {
+        let view_only = self.state.lock().unwrap().view_only;
         let mut rx = l.fork()?;
         let pending = std::sync::atomic::AtomicUsize::new(0);
         let closed = AtomicBool::new(false);
@@ -157,6 +175,9 @@ impl Session {
                     wake.unpark();
                 }
                 if cmd.len() > 2 {
+                    if view_only {
+                        return Err("View-only session".into());
+                    }
                     if !self
                         .state
                         .lock()
@@ -184,11 +205,12 @@ impl Session {
             let result = (|| -> Res<()> {
                 let mut last_check = Instant::now();
                 let mut enc = codec::Encoder::default();
-                let mut capture = win::Capture::new();
+                let mut capture = None;
                 let mut rate = codec::Rate::default();
                 let mut next = Instant::now();
                 let mut last = Instant::now();
                 let mut cursor = None;
+                let mut waiting_since = None;
                 loop {
                     self.check()?;
                     if closed.load(SeqCst) {
@@ -219,12 +241,17 @@ impl Session {
                         continue;
                     }
                     if pending.load(SeqCst) >= 2 {
+                        let wait = waiting_since.get_or_insert_with(Instant::now);
+                        if wait.elapsed() > ms(4000) {
+                            return Err("Viewer stopped acknowledging frames".into());
+                        }
                         thread::park_timeout(ms(8));
                         continue;
                     }
                     let now = Instant::now();
+                    let budget_start = waiting_since.take().unwrap_or(now);
                     next = (next + Duration::from_micros(16667)).max(now + ms(1));
-                    let frame = capture.read()?;
+                    let frame = capture.get_or_insert_with(win::Capture::new).read()?;
                     let pos = win::cursor();
                     let mut data = enc.encode(frame.as_ref(), rate.quality())?;
                     if data.len() == 4 && cursor == Some(pos) && last.elapsed() < ms(400) {
@@ -238,7 +265,7 @@ impl Session {
                     l.send(&data)?;
                     last = Instant::now();
                     if data.len() > 8 {
-                        rate.sample(now.elapsed())
+                        rate.sample(budget_start.elapsed())
                     }
                 }
             })();
@@ -374,7 +401,7 @@ pub fn desktop() -> eframe::Result {
     init_pool();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_inner_size([670., 556.])
+            .with_inner_size([720., 564.])
             .with_min_inner_size([490., 420.])
             .with_icon(ui::icon()),
         ..Default::default()

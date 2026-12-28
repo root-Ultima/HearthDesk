@@ -37,7 +37,7 @@ class _Viewer extends State<Viewer> with WidgetsBindingObserver{
  final a=InternetAddress.tryParse(ip.text.trim());
  if(a==null||a.type!=InternetAddressType.IPv4||connect(a.rawAddress.fold<int>(0,(x,y)=>(x<<8)|y))!=1){reset('Enter the private IPv4 address shown on a computer on your Wi-Fi.');return;}
  setState((){stage=1;message='';});
- timer=Timer.periodic(const Duration(milliseconds:25),(_)=>tick());
+ timer=Timer.periodic(const Duration(milliseconds:16),(_)=>tick());
  }
  void tick(){
  if(pending)return;
@@ -62,11 +62,11 @@ class _Viewer extends State<Viewer> with WidgetsBindingObserver{
  if(stage!=0)TextButton(onPressed:()=>reset(),child:const Text('Disconnect',style:TextStyle(color:Color(0xffffa0a3))))
  ])),
  Expanded(child:frame!=null?InteractiveViewer(maxScale:6,child:Center(child:RawImage(image:frame,fit:BoxFit.contain,filterQuality:FilterQuality.medium))):
- Center(child:SingleChildScrollView(padding:const EdgeInsets.all(22),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:460),child:AnimatedSwitcher(duration:const Duration(milliseconds:200),child:Column(key:ValueKey(stage),crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+ Center(child:SingleChildScrollView(padding:const EdgeInsets.all(22),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:460),child:AnimatedSwitcher(duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:200),child:Column(key:ValueKey(stage),crossAxisAlignment:CrossAxisAlignment.stretch,children:[
  const Text('VIEW ONLY   /   PRIVATE LAN',style:TextStyle(color:mint,letterSpacing:1.4)),const SizedBox(height:18),
  if(stage==0)...[
  const Text('View a computer',style:TextStyle(fontSize:29,fontWeight:FontWeight.bold)),
- const SizedBox(height:12),const Text('Join the same Wi-Fi and open HearthDesk 0.3.0 on the computer. Enter the address beside This PC.'),
+ const SizedBox(height:12),const Text('Join the same Wi-Fi and open HearthDesk 0.3.0 on the computer. Enter the address under This computer.'),
  const SizedBox(height:18),TextField(controller:ip,keyboardType:TextInputType.text,autocorrect:false,decoration:const InputDecoration(border:OutlineInputBorder(),labelText:'Private IPv4 address'),onSubmitted:(_)=>start()),
  if(message.isNotEmpty)Padding(padding:const EdgeInsets.only(top:12),child:Text(message,style:const TextStyle(color:Colors.orangeAccent))),
  const SizedBox(height:16),FilledButton(onPressed:start,child:const Text('Connect'))

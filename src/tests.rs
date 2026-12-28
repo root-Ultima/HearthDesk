@@ -349,3 +349,102 @@ fn measure() {
         t[31], t[59]
     );
 }
+#[test]
+fn mobile_view_only_rejects_input() {
+    let (mut h, mut v) = links();
+    let a = session(true, &h);
+    a.state.lock().unwrap().approved = true;
+    let x = a.clone();
+    let j = thread::spawn(move || {
+        x.pair(&mut h).unwrap();
+        x.share(&mut h).unwrap_err().to_string()
+    });
+    assert_eq!(v.recv().unwrap(), [1]);
+    v.send(&[1, 2]).unwrap();
+    v.send(&[9, 0, 4, 65, 1, 0, 0]).unwrap();
+    let _ = j.join().unwrap();
+    assert!(a.state.lock().unwrap().view_only);
+}
+#[test]
+fn input_does_not_wait_for_video() {
+    let (mut h, mut v) = links();
+    let b = session(false, &v);
+    let y = b.clone();
+    let j = thread::spawn(move || y.view(&mut v).unwrap_err().to_string());
+    let start = Instant::now();
+    while b.state.lock().unwrap().input_worker.is_none() {
+        assert!(start.elapsed() < ms(1000));
+        thread::sleep(ms(1))
+    }
+    let mut times = vec![];
+    for n in 0..32 {
+        let now = Instant::now();
+        {
+            let mut st = b.state.lock().unwrap();
+            st.inputs.push([1, n, 0, 0, 0]);
+            st.input_worker.as_ref().unwrap().unpark()
+        }
+        let packet = h.recv().unwrap();
+        assert_eq!(packet, [9, 0, 1, n, 0, 0, 0]);
+        times.push(now.elapsed().as_micros())
+    }
+    times.sort();
+    println!(
+        "input queue to decrypted host event, no video: median {} us p95 {} us",
+        times[16], times[30]
+    );
+    b.end();
+    j.join().unwrap();
+}
+#[test]
+#[ignore = "Synthetic 4K desktop motion over encrypted loopback"]
+fn motion_bench() {
+    init_pool();
+    let (mut h, mut v) = links();
+    let b = session(false, &v);
+    let y = b.clone();
+    let j = thread::spawn(move || y.view(&mut v).unwrap_err().to_string());
+    let mut enc = codec::Encoder::default();
+    let mut frame = codec::Screen {
+        size: [3840, 2160],
+        bgra: vec![34; 3840 * 2160 * 4],
+    };
+    let mut times = vec![];
+    let mut bytes = 0;
+    let mut start = Instant::now();
+    for n in 0..135 {
+        if n == 15 {
+            start = Instant::now()
+        }
+        let deadline = Instant::now();
+        for row in 0..600 {
+            let left = ((row + 400) * 3840 + 600 + n * 5) * 4;
+            let shade = if row % 24 < 3 { 220 } else { 55 };
+            frame.bgra[left..left + 1000 * 4].fill(shade);
+            frame.bgra[left..left + 48].fill(254);
+        }
+        let mut data = enc.encode(Some(&frame), 91).unwrap();
+        data.extend([255u8; 4]);
+        h.send(&(data.len() as u32).to_be_bytes()).unwrap();
+        h.send(&data).unwrap();
+        while h.recv().unwrap()[1] == 0 {}
+        let img = b.state.lock().unwrap().image.take().unwrap();
+        assert_eq!(img.size, frame.size);
+        if n >= 15 {
+            times.push(deadline.elapsed().as_micros());
+            bytes += data.len()
+        }
+        thread::sleep(Duration::from_micros(16667).saturating_sub(deadline.elapsed()));
+    }
+    let secs = start.elapsed().as_secs_f64();
+    times.sort();
+    println!(
+        "4K moving panel: {:.1} updates/s median {} us p95 {} us {:.2} Mbit/s",
+        120. / secs,
+        times[60],
+        times[114],
+        bytes as f64 * 0.000008 / secs
+    );
+    b.end();
+    j.join().unwrap();
+}
