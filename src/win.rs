@@ -1,0 +1,239 @@
+use super::*;
+use std::ptr::null_mut;
+use windows_sys::{
+    core::w,
+    Win32::{
+        Graphics::Gdi::*,
+        System::Registry::*,
+        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+};
+const RUN: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+const APP: *const u16 = w!("HearthDesk");
+pub fn startup() -> bool {
+    unsafe {
+        let mut size = 0;
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN,
+            APP,
+            RRF_RT_REG_SZ,
+            null_mut(),
+            null_mut(),
+            &mut size,
+        ) == 0
+    }
+}
+pub fn change(on: bool) -> Res<()> {
+    let path = std::env::current_exe()?;
+    let data: Vec<u16> = format!("\"{}\"\0", path.display()).encode_utf16().collect();
+    let result = unsafe {
+        if on {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                RUN,
+                APP,
+                REG_SZ,
+                data.as_ptr().cast(),
+                (data.len() * 2) as u32,
+            )
+        } else {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, APP)
+        }
+    };
+    if result != 0 {
+        return Err(std::io::Error::from_raw_os_error(result as i32).into());
+    }
+    Ok(())
+}
+pub fn capture() -> Res<Vec<u8>> {
+    let (pixels, w, h) = unsafe {
+        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        if sw <= 0 || sh <= 0 {
+            return Err("No desktop".into());
+        }
+        let scale = (1600. / sw as f64).min(1000. / sh as f64).min(1.);
+        let (w, h) = ((sw as f64 * scale) as i32, (sh as f64 * scale) as i32);
+        let dc = GetDC(null_mut());
+        if dc.is_null() {
+            return Err("Desktop unavailable".into());
+        }
+        let mem = CreateCompatibleDC(dc);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as _,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        };
+        let mut bits = null_mut();
+        let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        let old = SelectObject(mem, bmp);
+        SetStretchBltMode(mem, HALFTONE);
+        SetBrushOrgEx(mem, 0, 0, null_mut());
+        let ok = !bits.is_null()
+            && !old.is_null()
+            && StretchBlt(mem, 0, 0, w, h, dc, 0, 0, sw, sh, SRCCOPY | CAPTUREBLT) != 0;
+        let mut c = CURSORINFO {
+            cbSize: size_of::<CURSORINFO>() as _,
+            ..Default::default()
+        };
+        if ok && GetCursorInfo(&mut c) != 0 && c.flags == CURSOR_SHOWING {
+            DrawIconEx(
+                mem,
+                c.ptScreenPos.x * w / sw,
+                c.ptScreenPos.y * h / sh,
+                c.hCursor,
+                24,
+                24,
+                0,
+                null_mut(),
+                DI_NORMAL,
+            );
+        }
+        GdiFlush();
+        let pixels = if ok {
+            std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec()
+        } else {
+            vec![]
+        };
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        ReleaseDC(null_mut(), dc);
+        (pixels, w, h)
+    };
+    if pixels.is_empty() {
+        return Err("Screen capture failed".into());
+    }
+    let mut data = vec![];
+    jpeg_encoder::Encoder::new(&mut data, 76).encode(
+        &pixels,
+        w as _,
+        h as _,
+        jpeg_encoder::ColorType::Bgra,
+    )?;
+    Ok(data)
+}
+pub fn escape() -> bool {
+    unsafe { GetAsyncKeyState(VK_F12 as i32) < 0 }
+}
+#[derive(Default)]
+pub struct Held {
+    keys: Vec<u16>,
+    buttons: [bool; 3],
+}
+fn mouse(flags: u32, x: i32, y: i32, data: u32) {
+    unsafe {
+        let mut i = INPUT {
+            r#type: INPUT_MOUSE,
+            ..Default::default()
+        };
+        i.Anonymous.mi = MOUSEINPUT {
+            dx: x,
+            dy: y,
+            dwFlags: flags,
+            mouseData: data,
+            ..Default::default()
+        };
+        submit(i);
+    }
+}
+fn key(v: u16, on: bool) {
+    unsafe {
+        let mut i = INPUT {
+            r#type: INPUT_KEYBOARD,
+            ..Default::default()
+        };
+        let ext = if (33..=46).contains(&v) {
+            KEYEVENTF_EXTENDEDKEY
+        } else {
+            0
+        };
+        i.Anonymous.ki = KEYBDINPUT {
+            wVk: v,
+            dwFlags: ext | if on { 0 } else { KEYEVENTF_KEYUP },
+            ..Default::default()
+        };
+        submit(i);
+    }
+}
+const DOWN: [u32; 3] = [
+    MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_MIDDLEDOWN,
+];
+impl Held {
+    pub fn apply(&mut self, p: &[u8]) -> Res<()> {
+        if p.len() != 5 {
+            return Err("Bad input".into());
+        }
+        match p[0] {
+            1 => mouse(
+                MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+                u16::from_be_bytes([p[1], p[2]]) as _,
+                u16::from_be_bytes([p[3], p[4]]) as _,
+                0,
+            ),
+            2 if p[1] < 3 => {
+                let b = p[1] as usize;
+                let on = p[2] != 0;
+                if on != self.buttons[b] {
+                    mouse(DOWN[b] << (!on as u32), 0, 0, 0);
+                    self.buttons[b] = on
+                }
+            }
+            3 => mouse(MOUSEEVENTF_WHEEL, 0, 0, (p[1] as i8 as i32 * 120) as _),
+            4 if matches!(p[1],8|9|13|16..=18|27|32..=40|45..=46|48..=57|65..=90|112..=122|186..=192|219..=222) =>
+            {
+                let v = p[1] as u16;
+                if p[2] != 0 {
+                    if !self.keys.contains(&v) {
+                        self.keys.push(v)
+                    }
+                    key(v, true)
+                } else if self.keys.contains(&v) {
+                    self.keys.retain(|x| *x != v);
+                    key(v, false)
+                }
+            }
+            5 => self.release(),
+            _ => return Err("Unsupported input".into()),
+        }
+        Ok(())
+    }
+    fn release(&mut self) {
+        for v in self.keys.drain(..) {
+            key(v, false)
+        }
+        for (i, b) in self.buttons.iter_mut().enumerate() {
+            if *b {
+                mouse(DOWN[i] << 1, 0, 0, 0);
+                *b = false
+            }
+        }
+    }
+}
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.release()
+    }
+}
+#[cfg(not(test))]
+unsafe fn submit(i: INPUT) {
+    SendInput(1, &i, size_of::<INPUT>() as _);
+}
+#[cfg(test)]
+pub static SENT: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
+#[cfg(test)]
+unsafe fn submit(i: INPUT) {
+    SENT.lock().unwrap().push(if i.r#type == INPUT_MOUSE {
+        let m = i.Anonymous.mi;
+        (m.dwFlags, m.dx as u32, m.dy as u32)
+    } else {
+        let k = i.Anonymous.ki;
+        (0, k.wVk as u32, k.dwFlags)
+    });
+}
