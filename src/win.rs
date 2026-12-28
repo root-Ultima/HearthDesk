@@ -98,6 +98,19 @@ fn fallback() -> Res<codec::Screen> {
 }
 #[cfg(test)]
 thread_local! {pub static DISPLAY_TEST:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+// GetCursorPos requires our thread's desktop to be the active input desktop.
+// A desktop switch can leave the capture backend returning stale pixels.
+// Never switch desktops or send input to the secure desktop.
+fn interactive_desktop() -> bool {
+    #[cfg(test)]
+    if NONINTERACTIVE.with(|v| v.get()) {
+        return false;
+    }
+    let mut pt = windows_sys::Win32::Foundation::POINT::default();
+    unsafe { GetCursorPos(&mut pt) != 0 }
+}
+#[cfg(test)]
+thread_local! {static NONINTERACTIVE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 pub struct Capture {
     dx: Option<dx::Capture>,
     first: bool,
@@ -122,6 +135,9 @@ impl Capture {
                 size: [8, 8],
                 bgra: vec![0; 256],
             }));
+        }
+        if !interactive_desktop() {
+            return Err("Windows desktop temporarily unavailable".into());
         }
         if self.dx.is_none() && Instant::now() >= self.retry_dx {
             self.dx = dx::Capture::new().ok();
@@ -285,13 +301,13 @@ impl Drop for Held {
 }
 #[cfg(not(test))]
 unsafe fn submit(i: INPUT) -> bool {
-    SendInput(1, &i, size_of::<INPUT>() as _) == 1
+    interactive_desktop() && SendInput(1, &i, size_of::<INPUT>() as _) == 1
 }
 #[cfg(test)]
 pub static SENT: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
 #[cfg(test)]
 unsafe fn submit(i: INPUT) -> bool {
-    if DENY.with(|v| v.get()) {
+    if NONINTERACTIVE.with(|v| v.get()) || DENY.with(|v| v.get()) {
         return false;
     }
     SENT.lock().unwrap().push(if i.r#type == INPUT_MOUSE {
@@ -305,3 +321,16 @@ unsafe fn submit(i: INPUT) -> bool {
 }
 #[cfg(test)]
 thread_local! {pub static DENY:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+
+#[cfg(test)]
+#[test]
+fn inactive_desktop_stops_capture_and_rejects_input() {
+    let mut capture = Capture::new();
+    let mut held = Held::default();
+    NONINTERACTIVE.with(|v| v.set(true));
+    assert!(capture.read().is_err());
+    held.apply(&[2, 0, 1, 0, 0]).unwrap();
+    assert!(held.blocked);
+    assert!(!held.buttons[0]);
+    NONINTERACTIVE.with(|v| v.set(false));
+}

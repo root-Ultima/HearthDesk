@@ -66,7 +66,7 @@ The desktop viewer reports resolution, changed frames per second and network thr
 - **Hosting off** — close duplicate instances and check whether another application uses port 48572.
 - **Missing device** — resume hosting, dismiss any older candidate and try connecting again. One new device is shown at a time.
 - **Display interrupted** — a Windows host retries temporary capture errors for up to 45 seconds. The picture goes blank and input is discarded until a fresh frame is acknowledged. If the session times out, reconnect after the display returns.
-- **Windows blocked input** — return to a regular window on the host. [Windows restricts input to higher-privilege windows](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput). The warning reports failed input delivery and cannot identify the exact reason. Handle secure prompts locally. HearthDesk never elevates itself.
+- **Windows blocked input** — return to a regular window on the host. [Windows restricts input to higher-privilege windows](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput). The warning reports failed input delivery and cannot identify the exact reason. Respond to [User Account Control prompts](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/how-it-works) directly on the host. If an installer stays elevated, finish that part locally. Return to a regular app and move the pointer in the viewer to resume control. HearthDesk never elevates itself.
 - **Keyboard input** — focus the viewer. Some system shortcuts stay local. Matching US layouts work best.
 
 </details>
