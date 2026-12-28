@@ -2,13 +2,26 @@
 
 [Download the latest release](https://github.com/root-Ultima/HearthDesk/releases/latest) · [Setup and troubleshooting](README.md)
 
-## Unreleased
+## [0.3.0](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.3.0) · 2026-12-28
 
-- Added animated connection feedback, a new illustrated home screen, reduced motion, live stream statistics and an F11 fullscreen toggle.
-- Enforced viewer-only permissions on the host for mobile requests. Linux hosting requires one X11 monitor. Wayland supports viewing only.
+**Install 0.3.0 on both ends.** This version changes discovery and encrypted frame formats. It cannot pair with 0.2.0.
 
-- Added 4K desktop tiles, a 60 Hz capture target, lossless detail refresh, independent input delivery and Windows Desktop Duplication with a GDI fallback.
-- Added macOS and Linux X11 desktop builds and view-only Android and iOS clients for testing. The new protocol requires matching 0.3 builds on both devices.
+### Streaming
+
+- Raised the capture target from 30 to 60 Hz. Compatible Windows GPUs can deliver a native 3840 × 2160 primary desktop through Desktop Duplication. GDI remains available as a fallback.
+- Split the screen into tiles. Unchanged regions stay off the wire, small edits use lossless compression and text returns to full detail after motion.
+- Separated input delivery from video acknowledgements and limited unacknowledged frames to two. Slow frame delivery now lowers motion quality until throughput recovers.
+- Added full screen with F11, live resolution, throughput and changed-frame statistics. F12 still stops the session.
+
+### Interface and platforms
+
+- Added an illustrated home panel, responsive button motion, incoming-request transitions, a countdown bar and a Reduce motion option.
+- Added preview desktop clients for macOS and Linux. Linux hosting needs one X11 monitor. Wayland can view by IP.
+- Added Android and iOS viewers with pinch zoom and panning. The desktop host shows a view-only prompt and rejects control messages for those sessions.
+
+### Verification
+
+All 15 Windows checks passed. The encrypted loopback benchmark moved a synthetic panel on a 3840 × 2160 canvas at 58.7 updates per second. This measures the codec and local transport. It excludes physical capture, display latency and Wi-Fi. Device-to-device and mobile hardware performance remain unverified.
 
 ## [0.2.0](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.2.0) · 2026-12-28
 
@@ -40,4 +53,3 @@ Nine local tests passed, including delayed client traffic, twelve successive Win
 - Added an optional Windows sign-in setting that opens the app and still requires approval.
 
 This build predates the first GitHub release.
-
