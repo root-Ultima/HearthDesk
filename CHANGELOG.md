@@ -19,6 +19,10 @@
 - Added preview desktop clients for macOS and Linux. Linux hosting needs one X11 monitor. Wayland can view by IP.
 - Added Android and iOS viewers with pinch zoom and panning. The desktop host shows a view-only prompt and rejects control messages for those sessions.
 
+### Apple packages
+
+- Verify the viewer entry points in the unsigned iOS app and build the Apple Silicon desktop bundle.
+
 ### Verification
 
 All 15 Windows checks passed. The encrypted loopback benchmark moved a synthetic panel on a 3840 × 2160 canvas at 58.7 updates per second. This measures the codec and local transport. It excludes physical capture, display latency and Wi-Fi. Device-to-device and mobile hardware performance remain unverified.
