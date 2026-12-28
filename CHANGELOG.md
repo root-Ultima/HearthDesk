@@ -2,6 +2,11 @@
 
 [Download the latest release](https://github.com/root-Ultima/HearthDesk/releases/latest) · [Setup and troubleshooting](README.md)
 
+## Unreleased
+
+- Added 4K desktop tiles, a 60 Hz capture target, lossless detail refresh, independent input delivery and Windows Desktop Duplication with a GDI fallback.
+- Added macOS and Linux X11 desktop builds and view-only Android and iOS clients for testing. The new protocol requires matching 0.3 builds on both devices.
+
 ## [0.2.0](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.2.0) · 2026-12-28
 
 **Update both PCs.** Close HearthDesk before replacing the EXE. The connection fix runs on the computer accepting the request.
@@ -32,3 +37,4 @@ Nine local tests passed, including delayed client traffic, twelve successive Win
 - Added an optional Windows sign-in setting that opens the app and still requires approval.
 
 This build predates the first GitHub release.
+

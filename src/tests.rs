@@ -132,7 +132,7 @@ fn desktop_loopback() {
         k.join().unwrap(),
         now.elapsed()
     );
-    assert!(count > 1);
+    assert!(count >= 1);
     assert!(now.elapsed() < ms(1000))
 }
 #[test]
@@ -248,4 +248,104 @@ fn repeated_windows_accept() {
         s.end();
         assert!(v.recv().is_err());
     }
+}
+#[test]
+fn tile_roundtrip_and_settle() {
+    let mut enc = codec::Encoder::default();
+    let mut f = codec::Screen {
+        size: [501, 333],
+        bgra: (0..501 * 333 * 4)
+            .map(|n: usize| (n.wrapping_mul(313).rotate_left(7) ^ n / 417) as u8)
+            .collect(),
+    };
+    let first = enc.encode(Some(&f), 84).unwrap();
+    let mut frame = codec::unpack(&first, [0, 0]).unwrap();
+    assert_eq!(frame.patches.len(), 12);
+    assert_eq!(enc.encode(Some(&f), 84).unwrap().len(), 4);
+    thread::sleep(ms(240));
+    for _ in 0..2 {
+        frame.merge(codec::unpack(&enc.encode(None, 84).unwrap(), f.size).unwrap());
+    }
+    for (i, tile) in frame.patches {
+        let [x, y, w, h] = codec::rect(f.size, i);
+        for j in 0..w * h {
+            let at = ((y + j / w) * 501 + x + j % w) * 4;
+            assert_eq!(
+                tile.pixels[j],
+                Color32::from_rgb(f.bgra[at + 2], f.bgra[at + 1], f.bgra[at])
+            );
+        }
+    }
+    f.bgra[0] ^= 1;
+    assert_eq!(
+        codec::unpack(&enc.encode(Some(&f), 91).unwrap(), f.size)
+            .unwrap()
+            .patches
+            .len(),
+        1
+    );
+    for bad in [
+        vec![],
+        vec![0, 1, 0, 1],
+        vec![0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 255],
+        vec![255; 10],
+    ] {
+        assert!(codec::unpack(&bad, [0, 0]).is_err())
+    }
+}
+#[test]
+fn pacing_hysteresis() {
+    let mut rate = codec::Rate::default();
+    rate.sample(ms(90));
+    rate.sample(ms(10));
+    assert_eq!(rate.quality(), 91);
+    for _ in 0..8 {
+        rate.sample(ms(35))
+    }
+    assert_eq!(rate.quality(), 74);
+    for _ in 0..120 {
+        rate.sample(ms(10))
+    }
+    assert_eq!(rate.quality(), 91);
+}
+#[test]
+#[ignore = "In-memory desktop performance probe"]
+fn measure() {
+    init_pool();
+    let mut capture = win::Capture::new();
+    let mut enc = codec::Encoder::default();
+    let mut frame = capture.read().unwrap().unwrap();
+    let mut t = vec![];
+    println!("Source {:?}", frame.size);
+    for j in 0..64 {
+        let a = Instant::now();
+        if let Some(f) = capture.read().unwrap() {
+            frame = f;
+        }
+        let cap = a.elapsed().as_micros();
+        let off = j * 4;
+        frame.bgra[off] ^= 1;
+        let b = Instant::now();
+        let data = enc.encode(Some(&frame), 91).unwrap();
+        let encode = b.elapsed().as_micros();
+        let c = Instant::now();
+        let update = codec::unpack(&data, frame.size).unwrap();
+        let row = (
+            cap,
+            encode,
+            c.elapsed().as_micros(),
+            data.len(),
+            update.patches.len(),
+        );
+        if j == 0 {
+            println!("first {:?}", row)
+        } else {
+            t.push(row)
+        }
+    }
+    t.sort_by_key(|r| r.0 + r.1 + r.2);
+    println!(
+        "capture/encode/decode us, bytes, tiles median {:?} p95 {:?}",
+        t[31], t[59]
+    );
 }

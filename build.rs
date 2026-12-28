@@ -1,4 +1,7 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
     println!("cargo:rerun-if-changed=hearth.rc");
     println!("cargo:rerun-if-changed=house.ico");
     let dir = std::env::var("OUT_DIR").unwrap();

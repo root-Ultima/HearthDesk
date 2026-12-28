@@ -46,13 +46,13 @@ pub fn change(on: bool) -> Res<()> {
     }
     Ok(())
 }
-pub fn capture() -> Res<Vec<u8>> {
+fn fallback() -> Res<codec::Screen> {
     let (pixels, w, h) = unsafe {
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         if sw <= 0 || sh <= 0 {
             return Err("No desktop".into());
         }
-        let scale = (1600. / sw as f64).min(1000. / sh as f64).min(1.);
+        let scale = (2560. / sw as f64).min(1600. / sh as f64).min(1.);
         let (w, h) = ((sw as f64 * scale) as i32, (sh as f64 * scale) as i32);
         let dc = GetDC(null_mut());
         if dc.is_null() {
@@ -76,23 +76,6 @@ pub fn capture() -> Res<Vec<u8>> {
         let ok = !bits.is_null()
             && !old.is_null()
             && StretchBlt(mem, 0, 0, w, h, dc, 0, 0, sw, sh, SRCCOPY | CAPTUREBLT) != 0;
-        let mut c = CURSORINFO {
-            cbSize: size_of::<CURSORINFO>() as _,
-            ..Default::default()
-        };
-        if ok && GetCursorInfo(&mut c) != 0 && c.flags == CURSOR_SHOWING {
-            DrawIconEx(
-                mem,
-                c.ptScreenPos.x * w / sw,
-                c.ptScreenPos.y * h / sh,
-                c.hCursor,
-                24,
-                24,
-                0,
-                null_mut(),
-                DI_NORMAL,
-            );
-        }
         GdiFlush();
         let pixels = if ok {
             std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec()
@@ -108,14 +91,52 @@ pub fn capture() -> Res<Vec<u8>> {
     if pixels.is_empty() {
         return Err("Screen capture failed".into());
     }
-    let mut data = vec![];
-    jpeg_encoder::Encoder::new(&mut data, 76).encode(
-        &pixels,
-        w as _,
-        h as _,
-        jpeg_encoder::ColorType::Bgra,
-    )?;
-    Ok(data)
+    Ok(codec::Screen {
+        size: [w as usize, h as usize],
+        bgra: pixels,
+    })
+}
+pub struct Capture {
+    dx: Option<dx::Capture>,
+    first: bool,
+}
+impl Capture {
+    pub fn new() -> Self {
+        Self {
+            dx: dx::Capture::new().ok(),
+            first: true,
+        }
+    }
+    pub fn read(&mut self) -> Res<Option<codec::Screen>> {
+        if let Some(dx) = &self.dx {
+            if let Ok(frame) = dx.read(self.first) {
+                self.first = false;
+                return Ok(frame);
+            }
+            self.dx = None
+        }
+        fallback().map(Some)
+    }
+}
+pub fn cursor() -> [u8; 4] {
+    unsafe {
+        let mut c = CURSORINFO {
+            cbSize: size_of::<CURSORINFO>() as _,
+            ..Default::default()
+        };
+        if GetCursorInfo(&mut c) == 0 || c.flags != CURSOR_SHOWING {
+            return [255; 4];
+        }
+        let w = GetSystemMetrics(SM_CXSCREEN);
+        let h = GetSystemMetrics(SM_CYSCREEN);
+        let (x, y) = (c.ptScreenPos.x, c.ptScreenPos.y);
+        if x < 0 || x >= w || y < 0 || y >= h {
+            return [255; 4];
+        }
+        let [a, b] = ((x * 65535 / w) as u16).to_be_bytes();
+        let [c, d] = ((y * 65535 / h) as u16).to_be_bytes();
+        [a, b, c, d]
+    }
 }
 pub fn escape() -> bool {
     unsafe { GetAsyncKeyState(VK_F12 as i32) < 0 }

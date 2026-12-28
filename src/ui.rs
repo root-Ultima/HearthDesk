@@ -168,7 +168,7 @@ impl Desk {
             );
             ui.label(RichText::new("HearthDesk").size(26.).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.colored_label(MUTED, "v0.2.0");
+                ui.colored_label(MUTED, "v0.3.0");
                 ui.colored_label(
                     if self.listen.is_some() && !self.ips.is_empty() {
                         GREEN
@@ -417,15 +417,19 @@ impl Desk {
             ui.label("F12 to stop");
         });
         let mut st = s.state.lock().unwrap();
+        st.repaint = Some(ui.ctx().clone());
         if let Some(img) = st.image.take() {
-            match &mut self.texture {
-                Some(t) => t.set(img, TextureOptions::LINEAR),
-                None => {
-                    self.texture = Some(ui.ctx().load_texture(
-                        "desktop",
-                        img,
-                        TextureOptions::LINEAR,
-                    ))
+            if self.texture.as_ref().map(|t| t.size()) != Some(img.size) {
+                self.texture = Some(ui.ctx().load_texture(
+                    "desktop",
+                    ColorImage::new(img.size, Color32::BLACK),
+                    TextureOptions::LINEAR,
+                ));
+            }
+            if let Some(t) = &mut self.texture {
+                for (i, tile) in img.patches {
+                    let [x, y, _, _] = codec::rect(img.size, i);
+                    t.set_partial([x, y], tile, TextureOptions::LINEAR);
                 }
             }
         }
@@ -439,7 +443,24 @@ impl Desk {
                 Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
                 Color32::WHITE,
             );
+            if st.cursor != [255; 4] && !ui.rect_contains_pointer(r) {
+                let [a, b, c, d] = st.cursor;
+                let pos = r.min
+                    + r.size()
+                        * vec2(
+                            u16::from_be_bytes([a, b]) as f32,
+                            u16::from_be_bytes([c, d]) as f32,
+                        )
+                        / 65535.;
+                ui.painter()
+                    .circle(pos, 4., INK, Stroke::new(1.5f32, PAPER));
+            }
             ui.input(|i| self.events(i, r, &mut st.inputs));
+            if !st.inputs.is_empty() {
+                if let Some(w) = &st.input_worker {
+                    w.unpark()
+                }
+            }
         } else {
             ui.spinner();
         }

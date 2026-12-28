@@ -44,7 +44,7 @@ pub fn discover(list: List, name: String) -> std::io::Result<()> {
                     if let Some(dst) = v.broadcast {
                         if dst.is_private() {
                             let _ =
-                                s.send_to(format!("HearthDesk1 {name}").as_bytes(), (dst, PORT));
+                                s.send_to(format!("HearthDesk3 {name}").as_bytes(), (dst, PORT));
                         }
                     }
                 }
@@ -57,7 +57,7 @@ pub fn discover(list: List, name: String) -> std::io::Result<()> {
                 if allowed(*a.ip(), &ls) {
                     if let Some(label) = std::str::from_utf8(&b[..n])
                         .ok()
-                        .and_then(|x| x.strip_prefix("HearthDesk1 "))
+                        .and_then(|x| x.strip_prefix("HearthDesk3 "))
                     {
                         let mut l = list.lock().unwrap();
                         if l.len() < 128 {
@@ -84,7 +84,7 @@ fn read_raw(s: &mut TcpStream) -> Res<Vec<u8>> {
 }
 pub struct Link {
     pub socket: TcpStream,
-    state: snow::TransportState,
+    state: Arc<Mutex<snow::TransportState>>,
     pub code: String,
 }
 impl Link {
@@ -97,7 +97,7 @@ impl Link {
         socket.set_write_timeout(Some(ms(3000)))?;
         let b = snow::Builder::new("Noise_XX_25519_ChaChaPoly_BLAKE2s".parse()?);
         let k = b.generate_keypair()?;
-        let b = b.local_private_key(&k.private)?.prologue(b"HearthDesk 1")?;
+        let b = b.local_private_key(&k.private)?.prologue(b"HearthDesk 3")?;
         let mut h = if host {
             b.build_responder()?
         } else {
@@ -119,14 +119,21 @@ impl Link {
             .join(" ");
         Ok(Self {
             socket,
-            state: h.into_transport_mode()?,
+            state: Arc::new(Mutex::new(h.into_transport_mode()?)),
             code,
+        })
+    }
+    pub fn fork(&self) -> Res<Self> {
+        Ok(Self {
+            socket: self.socket.try_clone()?,
+            code: self.code.clone(),
+            state: self.state.clone(),
         })
     }
     pub fn send(&mut self, b: &[u8]) -> Res<()> {
         let mut out = [0; 65535];
         for part in b.chunks(60000) {
-            let n = self.state.write_message(part, &mut out)?;
+            let n = self.state.lock().unwrap().write_message(part, &mut out)?;
             send_raw(&mut self.socket, &out[..n])?
         }
         Ok(())
@@ -134,14 +141,14 @@ impl Link {
     pub fn recv(&mut self) -> Res<Vec<u8>> {
         let b = read_raw(&mut self.socket)?;
         let mut out = vec![0; b.len()];
-        let n = self.state.read_message(&b, &mut out)?;
+        let n = self.state.lock().unwrap().read_message(&b, &mut out)?;
         out.truncate(n);
         Ok(out)
     }
     pub fn frame(&mut self) -> Res<Vec<u8>> {
         let n =
             u32::from_be_bytes(self.recv()?.try_into().map_err(|_| "Bad frame length")?) as usize;
-        if !(1..=8000000).contains(&n) {
+        if !(1..=40000000).contains(&n) {
             return Err("Invalid image size".into());
         }
         let mut data = Vec::with_capacity(n);
