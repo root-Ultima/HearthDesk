@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Added a separate Intel Mac build check for desktop and iOS packaging.
+
 - Added animated connection feedback, a new illustrated home screen, reduced motion, live stream statistics and an F11 fullscreen toggle.
 - Enforced viewer-only permissions on the host for mobile requests. Linux hosting requires one X11 monitor. Wayland supports viewing only.
 
