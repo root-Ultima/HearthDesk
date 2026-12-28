@@ -1,35 +1,91 @@
-# HearthDesk 0.2.0
+![HearthDesk — Remote desktop for your home network on Windows x64](docs/images/hearthdesk.svg)
 
-**Update both computers.** Close all old copies before replacing the EXE, especially on the computer you want to control. Check for v0.2.0 in both windows. This release fixes a Windows socket timing problem that could cause “failed to fill whole buffer” before verification.
+<p align="center">
+  <strong><a href="https://github.com/root-Ultima/HearthDesk/releases/latest/download/HearthDesk.exe">Download for Windows</a></strong>
+  &nbsp; · &nbsp; <a href="https://github.com/root-Ultima/HearthDesk/releases/latest">All downloads</a>
+  &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a>
+  &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a>
+</p>
 
-Portable desktop sharing for Windows 10/11 x64. Run the same HearthDesk.exe on both computers as a regular user. No account or installer is needed. Use only on a trusted home network.
+**HearthDesk lets you see and control another Windows PC on your home network.** Open the same portable app on both computers, compare a one-time code, and approve the connection. There’s no account, installer, or cloud relay.
 
-1. Open HearthDesk on both computers. Keep the shared PC unlocked and the app open.
-2. On the viewing PC under Control another PC choose Connect beside the other computer. If it does not appear after a few seconds, enter the private IPv4 address shown under This PC on the other machine.
-3. Compare **all five groups** of the fresh code directly on the two screens or by speaking with the other person. A computer name alone proves nothing. Decline unexpected requests or mismatches. Both people must check the box and confirm within 60 seconds.
-4. Allow screen and control shares the primary display and lets the viewer use your mouse and keyboard. They can do anything your normal desktop session allows, including opening apps and changing files. Stay present. Keep private information off screen.
-5. Resize or maximize the viewer. Focus the viewer to send keys. Press **F12** to stop, use the host's red Stop sharing button, choose Disconnect, or close the app. The host bar stays on top. Drag its title bar to move it.
+<p align="center">
+  <img src="docs/images/nearby.png" width="49%" alt="HearthDesk on STUDIO showing the nearby DEN computer and its Connect button">
+  <img src="docs/images/approve.png" width="49%" alt="Incoming request with a verification code, countdown, and approval controls">
+  <br><sub>Find a nearby computer and verify a request. Both previews use sample network details.</sub>
+</p>
 
-Open HearthDesk at Windows sign-in is optional. It opens the normal window for the current user and never approves a connection. Uncheck before moving or deleting the EXE. The only startup entry is HearthDesk under HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
+> [!TIP]
+> **Upgrading from 0.1.0?** Close the old app on **both** PCs and replace both copies. [Version 0.2.0](CHANGELOG.md) fixes a Windows connection error that could appear before the verification code.
 
-## Network and limits
+## Start a session
 
-- The app accepts peers on directly attached RFC 1918 IPv4 subnets. Private-address VPNs and virtual adapters can also qualify. This is an address check, not a Windows network-profile check. Close the app on untrusted networks.
-- Discovery broadcasts the PC name in plaintext over UDP 48572. Session traffic uses TCP 48572 and Noise XX (25519, ChaChaPoly, BLAKE2s) via snow. The displayed code represents 80 bits of the handshake hash. No saved pairing, relay, account or cloud. Manual code comparison is essential.
-- Guest Wi-Fi isolation or firewalls may block connections. Manual IP skips discovery only. HearthDesk changes no firewall rules. Do not expose or forward ports. Run only one instance per PC.
-- One session at a time. CPU JPEG streaming up to 1600 x 1000 and roughly 30 fps, depending on hardware and network. High-motion video can use substantial bandwidth. Requires an OpenGL-capable graphics driver.
-- No audio, clipboard sync, file transfer, secure desktop, elevation, lock-screen control or background service. Protected content may be blank. Some Windows shortcuts stay local. Keyboard mapping works best with matching US layouts. F12 is reserved for stopping. No independent security audit. Unsigned build.
+Windows 10 or 11, x64 · OpenGL graphics driver · Both PCs on the same trusted private IPv4 subnet
 
-## Build and test
+1. **Open** [HearthDesk.exe](https://github.com/root-Ultima/HearthDesk/releases/latest/download/HearthDesk.exe) on both PCs as a regular user. Keep the PC you want to control unlocked.
+2. **Connect** from the viewing PC. Under **Control another PC**, choose the other computer. If it’s missing, enter the address shown beside **This PC** on the other screen and select **Connect by IP**.
+3. **Compare all five code groups** on the two screens. If they match and you trust the other person, check the box on both PCs. Choose **Confirm and connect** on the viewer and **Allow screen and control** on the shared PC within 60 seconds.
+4. **Stop** with <kbd>F12</kbd> or the red **Stop sharing** button. Every new session needs fresh approval.
 
-With stable Rust x86_64-pc-windows-msvc, Visual Studio C++ build tools and Windows SDK, run these in the extracted folder. Use a Developer PowerShell with rc.exe in PATH for the Explorer icon, or set RC to its full path.
+> [!WARNING]
+> The viewer can see your primary display and use your mouse and keyboard with your desktop permissions. Stay present and decline unexpected requests, even if you recognize the computer name.
 
-    cargo build --release --locked
-    cargo test --release --locked
+## Troubleshooting
 
-Output is target\release\HearthDesk.exe. The .cargo configuration selects static CRT linking. Dependencies are fetched from crates.io on first build. The input test mocks SendInput. The optional desktop test captures the current primary screen in memory over local loopback for 1.2 seconds without saving images.
+| What you see | What to check |
+| --- | --- |
+| No nearby computers | Check that both PCs are on the same home network. Guest Wi-Fi can isolate devices. Try the private IP address. |
+| Hosting off | Close duplicate copies of HearthDesk and reopen one copy. Check whether another app is using port 48572. |
+| Connection closes before verification | Check for v0.2.0 or later on **both** PCs, especially the shared PC. End any other session and choose **Try again**. |
+| Approval expired | Reconnect and compare the **new** code on both screens. |
+| Keys stay on the viewing PC | Focus the viewer window. Some Windows shortcuts stay local. Matching US keyboard layouts work best. |
 
-    cargo test --release --locked desktop_loopback -- --ignored --nocapture
+<details>
+<summary><strong>Network, privacy and startup</strong></summary>
 
-For a two-PC check, first decline and confirm no image appears. Then reconnect and verify matching codes, type into a blank disposable document, drag its window, scroll, and press F12 on the host. Check that input and video stop and reconnection requires new approval.
+HearthDesk broadcasts the computer name in plaintext on UDP 48572. The session uses TCP 48572 and Noise XX (25519, ChaChaPoly, BLAKE2s) through Rust’s `snow` library. The code shows 80 bits of the handshake hash. Always compare it with the other person.
 
+The address filter accepts directly connected RFC 1918 IPv4 subnets, including some VPNs and virtual adapters. Close HearthDesk on untrusted networks. Manual IP entry skips discovery only. HearthDesk leaves firewall rules unchanged. Do not forward these ports to the internet.
+
+**Open HearthDesk at Windows sign-in** opens the normal window for the current user. It never approves a session. Uncheck it before moving or deleting the EXE. The startup entry is `HearthDesk` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+
+The portable build is unsigned. HearthDesk has not had an independent security audit.
+
+</details>
+
+<details>
+<summary><strong>Streaming and current limits</strong></summary>
+
+HearthDesk supports one session and one primary display at a time. CPU-encoded JPEG frames can reach 1600 × 1000 at roughly 30 fps, depending on hardware and network conditions. Fast motion increases bandwidth use.
+
+Audio, clipboard sync, file transfer, unattended access, lock-screen control and elevation prompts are unsupported. Protected content may appear blank.
+
+</details>
+
+## Build from source
+
+Use stable Rust for `x86_64-pc-windows-msvc`, Visual Studio C++ Build Tools and the Windows SDK. Open Developer PowerShell in the project root so the Windows resource compiler (`rc.exe`) can embed the Explorer icon.
+
+```powershell
+cargo build --release --locked
+cargo test --release --locked
+```
+
+The executable is `target\release\HearthDesk.exe`. The first build fetches dependencies from crates.io. The project links the C runtime statically.
+
+<details>
+<summary><strong>Test screen capture and remote controls</strong></summary>
+
+The input tests mock Windows `SendInput`. The optional loopback test captures the current primary screen in memory for 1.2 seconds and saves no images.
+
+```powershell
+cargo test --release --locked desktop_loopback -- --ignored --nocapture
+```
+
+For a two-PC check, decline a request and confirm that no image appears. Reconnect, verify the code, type into a disposable document, drag its window and scroll. Press F12 on the host and confirm that video and input stop. Reconnecting should require approval again.
+
+</details>
+
+---
+
+Created by [root-Ultima](https://github.com/root-Ultima) · [Report an issue](https://github.com/root-Ultima/HearthDesk/issues)
