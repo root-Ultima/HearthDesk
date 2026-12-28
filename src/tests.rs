@@ -454,3 +454,58 @@ fn motion_bench() {
     b.end();
     j.join().unwrap();
 }
+
+// Use a separate process so each endpoint loads its own profile and private key.
+#[test]
+fn independent_viewer_identity() {
+    const CHILD: &str = "HEARTHDESK_TEST_LOOPBACK_PORT";
+    let attempts = [(2, 0), (2, 1), (1, 0), (1, 1), (1, 1), (1, 0)];
+    if let Ok(port) = std::env::var(CHILD) {
+        let port = port.parse::<u16>().unwrap();
+        for (role, expected) in attempts {
+            let socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+            let mut viewer = net::Link::new(socket, false).unwrap();
+            viewer.send(&[role]).unwrap();
+            assert_eq!(viewer.recv().unwrap(), [expected]);
+        }
+        return;
+    }
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tests::independent_viewer_identity"])
+        .env(CHILD, listener.local_addr().unwrap().port().to_string())
+        .spawn()
+        .unwrap();
+    let dir = access::root().unwrap();
+    let mut linked = None;
+    for (i, (role, expected)) in attempts.into_iter().enumerate() {
+        let start = Instant::now();
+        let socket = loop {
+            if let Ok((socket, _)) = listener.accept() {
+                break socket;
+            }
+            assert!(start.elapsed() < ms(5000), "Viewer failed to connect");
+            thread::sleep(ms(5));
+        };
+        let mut host = net::Link::new(socket, true).unwrap();
+        let peer = host.peer;
+        assert_eq!(*linked.get_or_insert(peer), peer);
+        let s = session(true, &host);
+        assert_eq!(s.pair(&mut host).is_ok(), expected == 1);
+        let st = s.state.lock().unwrap();
+        assert_eq!(st.active, expected == 1);
+        assert_eq!(st.view_only, role == 2);
+        let old_ip = Ipv4Addr::new(192, 168, 10, 8);
+        if i == 0 {
+            access::grant(&dir, &peer, true, old_ip).unwrap();
+        }
+        if i == 2 || i == 4 {
+            std::fs::remove_file(dir.join(access::id(&peer))).unwrap();
+        }
+        if i == 2 {
+            access::grant(&dir, &peer, false, old_ip).unwrap();
+        }
+    }
+    assert!(child.wait().unwrap().success());
+}

@@ -12,7 +12,7 @@
 - Stop sharing on the host to pause incoming connections. Choose **Resume hosting** to accept linked devices again, or **Remove access** to revoke a device.
 - Update both devices together. Version 0.4 uses a new discovery and session protocol. Only link devices on a trusted network after checking the viewer's address directly.
 
-All 16 Windows checks passed, including encrypted loopback, repeated connections, revocation and view-only input rejection. Physical device tests remain outstanding.
+All 17 Windows checks passed, including separate host and viewer identities, encrypted loopback, repeated connections, revocation and view-only input rejection. Physical device tests remain outstanding.
 
 ## [0.3.0](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.3.0) · 2026-12-28
 
