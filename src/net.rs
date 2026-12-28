@@ -44,7 +44,7 @@ pub fn discover(list: List, name: String) -> std::io::Result<()> {
                     if let Some(dst) = v.broadcast {
                         if dst.is_private() {
                             let _ =
-                                s.send_to(format!("HearthDesk3 {name}").as_bytes(), (dst, PORT));
+                                s.send_to(format!("HearthDesk4 {name}").as_bytes(), (dst, PORT));
                         }
                     }
                 }
@@ -57,7 +57,7 @@ pub fn discover(list: List, name: String) -> std::io::Result<()> {
                 if allowed(*a.ip(), &ls) {
                     if let Some(label) = std::str::from_utf8(&b[..n])
                         .ok()
-                        .and_then(|x| x.strip_prefix("HearthDesk3 "))
+                        .and_then(|x| x.strip_prefix("HearthDesk4 "))
                     {
                         let mut l = list.lock().unwrap();
                         if l.len() < 128 {
@@ -82,10 +82,11 @@ fn read_raw(s: &mut TcpStream) -> Res<Vec<u8>> {
     s.read_exact(&mut b)?;
     Ok(b)
 }
+pub const PATTERN: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
 pub struct Link {
     pub socket: TcpStream,
     state: Arc<Mutex<snow::TransportState>>,
-    pub code: String,
+    pub peer: access::Key,
 }
 impl Link {
     pub fn new(mut socket: TcpStream, host: bool) -> Res<Self> {
@@ -95,9 +96,10 @@ impl Link {
         socket.set_nodelay(true)?;
         socket.set_read_timeout(Some(ms(4000)))?;
         socket.set_write_timeout(Some(ms(3000)))?;
-        let b = snow::Builder::new("Noise_XX_25519_ChaChaPoly_BLAKE2s".parse()?);
-        let k = b.generate_keypair()?;
-        let b = b.local_private_key(&k.private)?.prologue(b"HearthDesk 3")?;
+        let key = access::identity()?;
+        let b = snow::Builder::new(PATTERN.parse()?)
+            .local_private_key(&key)?
+            .prologue(b"HearthDesk 4")?;
         let mut h = if host {
             b.build_responder()?
         } else {
@@ -112,21 +114,20 @@ impl Link {
                 return Err("Unexpected handshake data".into());
             }
         }
-        let code = h.get_handshake_hash()[..10]
-            .chunks(2)
-            .map(|p| format!("{:02X}{:02X}", p[0], p[1]))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let peer = h
+            .get_remote_static()
+            .ok_or("Missing identity")?
+            .try_into()?;
         Ok(Self {
             socket,
             state: Arc::new(Mutex::new(h.into_transport_mode()?)),
-            code,
+            peer,
         })
     }
     pub fn fork(&self) -> Res<Self> {
         Ok(Self {
             socket: self.socket.try_clone()?,
-            code: self.code.clone(),
+            peer: self.peer,
             state: self.state.clone(),
         })
     }

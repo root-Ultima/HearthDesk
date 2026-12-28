@@ -8,6 +8,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+mod access;
 mod codec;
 #[cfg(windows)]
 mod dx;
@@ -33,11 +34,9 @@ fn clean(s: &str) -> String {
 }
 #[derive(Default)]
 struct State {
-    code: String,
-    paired_at: Option<Instant>,
-    peer_ready: bool,
+    untrusted: Option<access::Key>,
+    denied: bool,
     view_only: bool,
-    approved: bool,
     active: bool,
     visible: Option<Instant>,
     image: Option<codec::Updates>,
@@ -96,11 +95,6 @@ impl Session {
         self.check()?;
         self.state.lock().unwrap().socket = Some(sock.try_clone()?);
         let mut link = net::Link::new(sock, self.host)?;
-        {
-            let mut st = self.state.lock().unwrap();
-            st.code = link.code.clone();
-            st.paired_at = Some(Instant::now());
-        }
         self.pair(&mut link)?;
         if self.host {
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -112,37 +106,40 @@ impl Session {
         }
     }
     fn pair(&self, l: &mut net::Link) -> Res<()> {
-        let start = Instant::now();
-        let mut capability = None;
-        loop {
-            self.check()?;
-            if start.elapsed() > ms(60000) {
-                return Err("Approval timed out".into());
-            }
-            let ok = self.state.lock().unwrap().approved;
-            if cfg!(any(target_os = "android", target_os = "ios")) {
-                l.send(&[ok as u8, 2])?;
-            } else {
-                l.send(&[ok as u8])?;
-            }
-            let answer = l.recv()?;
-            let (ready, only) = match answer.as_slice() {
-                [v @ 0..=1] => (*v == 1, false),
-                [v @ 0..=1, 2] if self.host => (*v == 1, true),
-                _ => return Err("Invalid confirmation".into()),
-            };
-            if capability.replace(only).is_some_and(|old| old != only) {
-                return Err("Session permissions changed".into());
-            }
+        self.check()?;
+        if self.host {
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            return Err("Viewer only".into());
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
-                let mut st = self.state.lock().unwrap();
-                st.peer_ready = ready;
-                st.view_only = only;
+                let only = match l.recv()?.as_slice() {
+                    [1] => false,
+                    [2] => true,
+                    _ => return Err("Invalid device role".into()),
+                };
+                let allowed = access::permitted(&access::root()?, &l.peer, only);
+                {
+                    let mut st = self.state.lock().unwrap();
+                    st.view_only = only;
+                    if !allowed {
+                        st.untrusted = Some(l.peer);
+                    }
+                }
+                l.send(&[allowed as u8])?;
+                if !allowed {
+                    return Err("Unlinked device".into());
+                }
             }
-            if ready && ok {
-                break;
+        } else {
+            l.send(&[if cfg!(any(target_os = "ios", target_os = "android")) {
+                2
+            } else {
+                1
+            }])?;
+            if l.recv()?.as_slice() != [1] {
+                self.state.lock().unwrap().denied = true;
+                return Err("Device not linked".into());
             }
-            thread::sleep(ms(90))
         }
         self.check()?;
         self.state.lock().unwrap().active = true;
@@ -363,14 +360,14 @@ fn explain(ip: Ipv4Addr, st: &State, error: Option<&(dyn std::error::Error + 'st
             )
         };
     }
-    if !st.code.is_empty() {
-        if st.paired_at.is_some_and(|t| t.elapsed() >= ms(59000)) {
-            return "Approval expired. Try again and confirm on both PCs within 60 seconds.".into();
-        }
-        return format!("Request to {ip} closed before both PCs approved. Try again and compare the new code on both screens.");
+    if st.untrusted.is_some() {
+        return String::new();
+    }
+    if st.denied {
+        return format!("First connection to {ip}. On that computer, open Trusted devices and link this device. Then connect again.");
     }
     if st.socket.is_some() {
-        format!("{ip} closed the secure connection before verification. Open HearthDesk 0.3.0 on both PCs and end any other session.")
+        format!("{ip} closed the secure connection during setup. Open HearthDesk 0.4.0 on both PCs and end any other session.")
     } else {
         format!("Could not reach {ip}. Open HearthDesk on that PC and check the address, home network and private firewall settings.")
     }

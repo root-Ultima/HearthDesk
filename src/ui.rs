@@ -170,7 +170,8 @@ pub struct Desk {
     session: Option<Arc<Session>>,
     texture: Option<TextureHandle>,
     bar: bool,
-    compare: bool,
+    candidate: Option<(access::Key, Ipv4Addr, bool, Instant)>,
+    paused: bool,
     mods: [bool; 3],
     drag: [bool; 3],
     ips: String,
@@ -240,7 +241,8 @@ impl Desk {
             session: None,
             texture: None,
             bar: false,
-            compare: false,
+            candidate: None,
+            paused: false,
             mods: [false; 3],
             drag: [false; 3],
             ips: String::new(),
@@ -283,14 +285,14 @@ impl Desk {
             );
             ui.label(RichText::new("HearthDesk").size(26.).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.colored_label(MUTED, "v0.3.0");
+                ui.colored_label(MUTED, "v0.4.0");
                 ui.colored_label(
-                    if self.listen.is_some() && !self.ips.is_empty() {
+                    if !self.paused && self.listen.is_some() && !self.ips.is_empty() {
                         GREEN
                     } else {
                         GOLD
                     },
-                    if self.listen.is_none() {
+                    if self.listen.is_none() || self.paused {
                         "Hosting off"
                     } else if self.ips.is_empty() {
                         "No private network"
@@ -298,7 +300,10 @@ impl Desk {
                         "Ready on LAN"
                     },
                 );
-                signal(ui, self.listen.is_some() && !self.ips.is_empty());
+                signal(
+                    ui,
+                    !self.paused && self.listen.is_some() && !self.ips.is_empty(),
+                );
             });
         });
         ui.add_space(4.);
@@ -349,7 +354,11 @@ impl Desk {
                     ui.label(if self.listen.is_none() {
                         "Viewer only · Enter a host IP below."
                     } else {
-                        "Keep this window open to approve requests."
+                        if self.paused {
+                            "Hosting paused."
+                        } else {
+                            "Linked devices connect automatically."
+                        }
                     });
                 });
             })
@@ -357,6 +366,52 @@ impl Desk {
             .rect;
         landscape(ui, area.shrink(2.));
         ui.add_space(5.);
+        if self.listen.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(if self.paused {
+                        "Resume hosting"
+                    } else {
+                        "Pause hosting"
+                    })
+                    .clicked()
+                {
+                    self.paused = !self.paused;
+                }
+                if self.paused {
+                    ui.colored_label(GOLD, "Incoming connections paused");
+                }
+            });
+            if self.candidate.is_some_and(|c| c.3.elapsed() > ms(60000)) {
+                self.candidate = None;
+            }
+            if self.candidate.is_some() {
+                ui.colored_label(GOLD, "New device available under Trusted devices");
+            }
+            egui::CollapsingHeader::new("Trusted devices").show(ui,|ui|{
+         ui.label("Link only a device you just connected from on your private network. Check its IP directly. Linked devices can reconnect while hosting is on.");
+         let Ok(dir)=access::root() else{ui.label("Profile unavailable");return};
+         if let Some((key,ip,only,_))=self.candidate{
+          ui.push_id(key,|ui|{
+           ui.colored_label(GOLD,format!("New device   {ip}"));
+           ui.horizontal_wrapped(|ui|{
+            if ui.button(if only{"Link for viewing only"}else{"Link for screen and control"}).clicked(){
+             match access::grant(&dir,&key,only,ip){Ok(())=>self.candidate=None,Err(_)=>self.notice="Could not link device. Remove any previous grant first.".into()}
+            }
+            if ui.button("Dismiss").clicked(){self.candidate=None}
+           });
+          });
+         }
+         let list=access::grants(&dir);
+         if list.is_empty(){ui.label("No linked devices. Select Connect on the viewer first.");}
+         for (id,label) in list{
+          ui.push_id(&id,|ui|{ui.horizontal_wrapped(|ui|{
+           ui.label(format!("{}   ·   linked at {}",if label.starts_with("view "){"View only"}else{"Control"},label.split_whitespace().nth(1).unwrap_or("?")));
+           if ui.button("Remove access").clicked() && std::fs::remove_file(dir.join(&id)).is_err(){self.notice="Could not remove device access.".into();}
+          });});
+         }
+        });
+        }
         title(ui, "Control another PC");
         let peers = self.peers.lock().unwrap().clone();
         if peers.is_empty() && self.warn.is_empty() {
@@ -371,10 +426,7 @@ impl Desk {
                 );
             });
         } else {
-            ui.colored_label(
-                MUTED,
-                "Choose a PC, then compare the code and confirm on both screens.",
-            );
+            ui.colored_label(MUTED, "Choose a linked computer to connect instantly.");
             for (ip, (name, _)) in peers {
                 panel(ui, CARD, |ui| {
                     ui.horizontal(|ui| {
@@ -462,99 +514,12 @@ impl Desk {
         });
     }
     fn pairing(&mut self, ui: &mut Ui, s: &Session) {
-        let mut st = s.state.lock().unwrap();
-        ui.colored_label(
-            GREEN,
-            if s.host {
-                "INCOMING REQUEST"
-            } else {
-                "CONNECTING TO REMOTE PC"
-            },
-        );
-        ui.add_space(4.);
-        let name = self
-            .peers
-            .lock()
-            .unwrap()
-            .get(&s.ip)
-            .map(|x| x.0.clone())
-            .unwrap_or_default();
-        title(ui, &format!("{}    {}", name, s.ip));
-        if st.code.is_empty() {
-            ui.horizontal(|ui| {
-                signal(ui, true);
-                ui.label("Opening an encrypted connection…");
-            });
-        } else {
-            ui.add_space(6.);
-            title(
-                ui,
-                if st.view_only {
-                    "Share your screen for viewing only?"
-                } else if s.host {
-                    "Share your screen and controls?"
-                } else {
-                    "Check the code on both PCs"
-                },
-            );
-            ui.colored_label(MUTED,if st.view_only{"The viewer can see your screen. Mouse and keyboard control are disabled."}else if s.host{"This person will see your primary screen and control your mouse and keyboard. Only allow someone you trust."}else{"On the other PC, open the incoming request. Both people must approve before the desktop appears."});
-            panel(ui, CARD, |ui| {
-                let left =
-                    60u64.saturating_sub(st.paired_at.map(|t| t.elapsed().as_secs()).unwrap_or(0));
-                ui.colored_label(
-                    MUTED,
-                    format!("VERIFICATION CODE     /     {left}s remaining"),
-                );
-                ui.label(
-                    RichText::new(&st.code)
-                        .color(GREEN)
-                        .monospace()
-                        .size((ui.available_width() / 15.).min(32.)),
-                );
-                ui.label("Compare all five groups. Cancel if any group differs.");
-                let remaining = 1. - st.paired_at.map_or(0., |t| t.elapsed().as_secs_f32() / 60.);
-                ui.add(
-                    ProgressBar::new(remaining.max(0.))
-                        .desired_height(4.)
-                        .fill(if left > 10 { GREEN } else { GOLD }),
-                );
-            });
-            if st.peer_ready {
-                ui.colored_label(GREEN, "The other PC has confirmed.");
-            }
-            if st.approved {
-                ui.horizontal(|ui| {
-                    signal(ui, true);
-                    ui.label(if s.host {
-                        "Waiting for the viewer to confirm…"
-                    } else {
-                        "Waiting for the other PC to allow access…"
-                    });
-                });
-            } else {
-                ui.checkbox(
-                    &mut self.compare,
-                    "The codes match and I trust the other person",
-                );
-                ui.add_enabled_ui(self.compare, |ui| {
-                    if button(
-                        ui,
-                        if st.view_only {
-                            "Allow viewing only"
-                        } else if s.host {
-                            "Allow screen and control"
-                        } else {
-                            "Confirm and connect"
-                        },
-                        GREEN,
-                    ) {
-                        st.approved = true
-                    }
-                });
-            }
-        }
-        drop(st);
-        if button(ui, if s.host { "Decline" } else { "Cancel" }, RED) {
+        title(ui, &format!("Connecting to {}", s.ip));
+        ui.horizontal(|ui| {
+            signal(ui, true);
+            ui.label("Checking encrypted device access…");
+        });
+        if button(ui, "Cancel", RED) {
             s.end()
         }
     }
@@ -676,7 +641,10 @@ impl eframe::App for Desk {
         ctx.data_mut(|d| d.insert_temp(Id::new("reduce"), self.reduce));
         if let Some(listener) = &self.listen {
             if let Ok((sock, SocketAddr::V4(a))) = listener.accept() {
-                if self.session.is_none() && net::allowed(*a.ip(), &net::interfaces()) {
+                if !self.paused
+                    && self.session.is_none()
+                    && net::allowed(*a.ip(), &net::interfaces())
+                {
                     self.retry = None;
                     self.session = Some(Session::start(*a.ip(), Some(sock)));
                 }
@@ -701,13 +669,23 @@ impl eframe::App for Desk {
                     self.full = false;
                     ctx.send_viewport_cmd(V::Fullscreen(false))
                 }
-                self.compare = false;
+                if let Some(key) = st.untrusted {
+                    if self
+                        .candidate
+                        .is_none_or(|c| c.3.elapsed() > ms(60000) || c.0 == key)
+                    {
+                        self.candidate = Some((key, s.ip, st.view_only, Instant::now()));
+                    }
+                }
+                if s.host && st.active && s.stop.load(SeqCst) {
+                    self.paused = true;
+                }
                 self.mods = [false; 3];
                 self.drag = [false; 3];
                 active = false;
-            } else if s.host && !st.code.is_empty() && !st.active && !self.alerted {
+            } else if s.host && st.active && !self.alerted {
                 self.alerted = true;
-                ctx.send_viewport_cmd(V::Title("HearthDesk • Incoming request".into()));
+                ctx.send_viewport_cmd(V::Title("HearthDesk • Sharing".into()));
                 ctx.send_viewport_cmd(V::Minimized(false));
                 ctx.send_viewport_cmd(V::RequestUserAttention(UserAttentionType::Critical));
             }
@@ -748,12 +726,8 @@ impl eframe::App for Desk {
         ctx.request_repaint_after(ms(if active { 12 } else { 140 }));
         let phase = if active {
             3
-        } else if let Some(s) = &self.session {
-            if s.state.lock().unwrap().code.is_empty() {
-                1
-            } else {
-                2
-            }
+        } else if self.session.is_some() {
+            1
         } else {
             0
         };

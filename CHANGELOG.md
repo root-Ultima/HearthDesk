@@ -2,6 +2,16 @@
 
 [Download the latest release](https://github.com/root-Ultima/HearthDesk/releases/latest) · [Setup and troubleshooting](README.md)
 
+## [0.4.0](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.4.0) · 2026-12-28
+
+### One-click connections for trusted devices
+
+- Connect directly from a linked device. HearthDesk checks its saved identity during the encrypted handshake, so reconnecting requires no code or approval prompt.
+- Manage access on the host under **Trusted devices**. A first connection registers a candidate for 60 seconds and ends before sharing starts. Link it once, then reconnect.
+- Separate mobile viewing from desktop control. A view-only grant cannot authorize mouse or keyboard input.
+- Stop sharing on the host to pause incoming connections. Choose **Resume hosting** to accept linked devices again, or **Remove access** to revoke a device.
+- Update both devices together. Version 0.4 uses a new discovery and session protocol. Only link devices on a trusted network after checking the viewer's address directly.
+
 ## [0.3.0](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.3.0) · 2026-12-28
 
 **Install 0.3.0 on both ends.** This version changes discovery and encrypted frame formats. It cannot pair with 0.2.0.

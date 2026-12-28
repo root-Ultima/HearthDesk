@@ -38,13 +38,15 @@ pub extern "C" fn hd_connect(address: u32) -> i32 {
     1
 }
 #[no_mangle]
-pub extern "C" fn hd_approve() {
-    if let Some(s) = &client().session {
-        let mut st = s.state.lock().unwrap();
-        if !st.code.is_empty() && st.done.is_none() {
-            st.approved = true
-        }
+pub extern "C" fn hd_identity(a: i64, b: i64, c: i64, d: i64) -> i32 {
+    let mut key = [0u8; 32];
+    for (chunk, x) in key.chunks_exact_mut(8).zip([a, b, c, d]) {
+        chunk.copy_from_slice(&x.to_le_bytes());
     }
+    if key == [0; 32] {
+        return 0;
+    }
+    (*access::MOBILE.get_or_init(|| key) == key) as i32
 }
 #[no_mangle]
 pub extern "C" fn hd_poll() -> i32 {
@@ -54,13 +56,6 @@ pub extern "C" fn hd_poll() -> i32 {
     if let Some(msg) = &st.done {
         c.notice = msg.clone();
         return -1;
-    }
-    if st.code.is_empty() {
-        return 1;
-    }
-    c.notice = st.code.clone();
-    if !st.approved {
-        return 2;
     }
     if !st.active {
         return 3;

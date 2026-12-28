@@ -33,7 +33,7 @@ fn links() -> (net::Link, net::Link) {
     });
     let server = net::Link::new(listener.accept().unwrap().0, true).unwrap();
     let client = client.join().unwrap();
-    assert_eq!(server.code, client.code);
+    assert_eq!(server.peer, client.peer);
     (server, client)
 }
 fn session(host: bool, s: &net::Link) -> Arc<Session> {
@@ -51,7 +51,7 @@ fn session(host: bool, s: &net::Link) -> Arc<Session> {
 #[test]
 fn encrypted_chunks_and_tampering() {
     let (mut h, mut v) = links();
-    assert_ne!(h.code, links().0.code);
+
     let data = vec![123u8; 200001];
     h.send(&(data.len() as u32).to_be_bytes()).unwrap();
     let j = thread::spawn(move || {
@@ -64,27 +64,38 @@ fn encrypted_chunks_and_tampering() {
     j.join().unwrap()
 }
 #[test]
-fn reject_either_side() {
-    for host in [false, true] {
-        let (mut h, mut v) = links();
-        let a = session(true, &h);
-        let b = session(false, &v);
-        a.state.lock().unwrap().approved = host;
-        b.state.lock().unwrap().approved = !host;
-        let x = a.clone();
-        let y = b.clone();
-        let j = thread::spawn(move || x.pair(&mut h).is_err());
-        let k = thread::spawn(move || y.pair(&mut v).is_err());
-        thread::sleep(ms(300));
-        assert!(!a.state.lock().unwrap().active);
-        assert!(!b.state.lock().unwrap().active);
-        if host {
-            b.end()
-        } else {
-            a.end()
-        }
-        assert!(j.join().unwrap() && k.join().unwrap())
-    }
+fn trust_is_keyed_and_revocable() {
+    let (h, _) = links();
+    let dir = access::root().unwrap().join("isolated");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ip = Ipv4Addr::LOCALHOST;
+    assert!(!access::permitted(&dir, &h.peer, true));
+    access::grant(&dir, &h.peer, true, ip).unwrap();
+    assert!(access::permitted(&dir, &h.peer, true));
+    assert!(!access::permitted(&dir, &h.peer, false));
+    assert!(!access::permitted(&dir, &[0; 32], true));
+    std::fs::remove_file(dir.join(access::id(&h.peer))).unwrap();
+    assert!(!access::permitted(&dir, &h.peer, true));
+    assert_eq!(access::identity().unwrap(), access::identity().unwrap());
+}
+#[test]
+fn unknown_peer_gets_no_session() {
+    let (mut h, mut v) = links();
+    h.peer = [77; 32];
+    let a = session(true, &h);
+    let b = session(false, &v);
+    let x = a.clone();
+    let j = thread::spawn(move || x.pair(&mut h).is_err());
+    assert!(b.pair(&mut v).is_err());
+    assert!(j.join().unwrap());
+    assert!(b.state.lock().unwrap().denied);
+    assert!(!a.state.lock().unwrap().active);
+    assert!(!b.state.lock().unwrap().active);
+}
+fn trust(h: &net::Link) {
+    let dir = access::root().unwrap();
+    let _ = access::grant(&dir, &h.peer, false, Ipv4Addr::LOCALHOST);
+    assert!(access::permitted(&dir, &h.peer, false))
 }
 #[test]
 fn bad_input_rejected() {
@@ -100,8 +111,8 @@ fn desktop_loopback() {
     let (mut h, mut v) = links();
     let a = session(true, &h);
     let b = session(false, &v);
-    a.state.lock().unwrap().approved = true;
-    b.state.lock().unwrap().approved = true;
+    trust(&h);
+
     let x = a.clone();
     let y = b.clone();
     let j = thread::spawn(move || {
@@ -202,7 +213,7 @@ fn windows_delayed_client() {
         host.as_ref().err(),
         viewer.as_ref().err()
     );
-    assert_eq!(host.unwrap().code, viewer.unwrap().code)
+    assert_eq!(host.unwrap().peer, viewer.unwrap().peer)
 }
 
 #[test]
@@ -216,14 +227,15 @@ fn disconnect_messages() {
     assert!(explain(ip, &st, Some(&err)).contains("Could not reach"));
     let (link, _) = links();
     st.socket = Some(link.socket);
-    assert!(explain(ip, &st, Some(&err)).contains("before verification"));
-    st.code = link.code;
-    assert!(explain(ip, &st, Some(&err)).contains("before both PCs approved"));
+    assert!(explain(ip, &st, Some(&err)).contains("during setup"));
+    st.denied = true;
+    assert!(explain(ip, &st, Some(&err)).contains("Trusted devices"));
     st.active = true;
     assert!(explain(ip, &st, Some(&err)).contains("Disconnected"));
 }
 #[test]
 fn repeated_windows_accept() {
+    trust(&links().0);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     for _ in 0..12 {
@@ -232,14 +244,8 @@ fn repeated_windows_accept() {
         let s = Session::start(Ipv4Addr::LOCALHOST, Some(stream));
         thread::sleep(ms(12));
         let mut v = net::Link::new(viewer, false).unwrap();
-        assert_eq!(v.recv().unwrap(), [0]);
-        assert_eq!(s.state.lock().unwrap().code, v.code);
-        v.send(&[1]).unwrap();
-        assert_eq!(v.recv().unwrap(), [0]);
-        s.state.lock().unwrap().approved = true;
         v.send(&[1]).unwrap();
         assert_eq!(v.recv().unwrap(), [1]);
-        v.send(&[1]).unwrap();
         let start = Instant::now();
         while !s.state.lock().unwrap().active {
             assert!(start.elapsed() < ms(1000));
@@ -353,14 +359,14 @@ fn measure() {
 fn mobile_view_only_rejects_input() {
     let (mut h, mut v) = links();
     let a = session(true, &h);
-    a.state.lock().unwrap().approved = true;
+    trust(&h);
     let x = a.clone();
     let j = thread::spawn(move || {
         x.pair(&mut h).unwrap();
         x.share(&mut h).unwrap_err().to_string()
     });
+    v.send(&[2]).unwrap();
     assert_eq!(v.recv().unwrap(), [1]);
-    v.send(&[1, 2]).unwrap();
     v.send(&[9, 0, 4, 65, 1, 0, 0]).unwrap();
     let _ = j.join().unwrap();
     assert!(a.state.lock().unwrap().view_only);
