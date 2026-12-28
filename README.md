@@ -7,16 +7,16 @@
   &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a>
 </p>
 
-**HearthDesk shares a desktop over your home network.** Control a computer from another desktop or watch its screen from a phone. Both ends verify a fresh code before each connection. No account or cloud relay is involved.
+**Link a device once. Reconnect with one click.** HearthDesk streams your desktop over a private home network. Control it from another computer or watch from a phone. No account, cloud relay or per-session code.
 
 <p align="center">
   <img src="docs/images/nearby.png" width="49%" alt="Studio computer discovering a nearby computer called Den">
-  <img src="docs/images/approve.png" width="49%" alt="HearthDesk confirmation screen with a one-time verification code">
-  <br><sub>Nearby devices and incoming requests, shown with sample addresses.</sub>
+  <img src="docs/images/link.png" width="49%" alt="Trusted devices panel with a new desktop viewer">
+  <br><sub>Discovery and first-time device setup, shown with sample addresses.</sub>
 </p>
 
 > [!IMPORTANT]
-> **Update both ends together.** Close all older copies before opening 0.3.0. Versions 0.2 and 0.3 use different discovery and streaming protocols. Keep [0.2.0](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.2.0) on both PCs if you need to roll back.
+> **Update both ends to 0.4.0.** Close older copies before launching. For rollback, use [0.3.0](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.3.0) on both devices.
 
 ## Choose your device
 
@@ -30,18 +30,26 @@
 
 Desktop and mobile builds beyond Windows are preview targets. Consult the [release notes](https://github.com/root-Ultima/HearthDesk/releases/latest) for the exact artifacts and checks completed. The mobile apps only receive video. The host rejects control messages during a view-only session.
 
-## Start a session
+## Link a device once
 
-1. **Open HearthDesk on the shared computer** and keep it unlocked. Connect both devices to the same trusted private IPv4 subnet.
-2. **Choose the computer.** On another desktop, click **Connect** beside its name. On a phone, or if discovery is unavailable, enter the IPv4 address under **This computer** on the host.
-3. **Compare all five groups** on both screens. Decline unexpected requests or mismatched codes. If they match and you trust the other person, confirm on both devices within 60 seconds. Check whether the host is allowing viewing only or full mouse and keyboard control.
-4. **View the desktop.** Press <kbd>F11</kbd> on a desktop viewer to toggle full screen. On a phone, pinch to zoom and drag to pan.
-5. **Stop sharing** with the host’s red button or **Disconnect** on the viewer. <kbd>F12</kbd> stops a focused desktop session and works globally on the Windows host. Every new session needs fresh approval.
+1. **On the host**, open HearthDesk on the computer you want to share. Keep it unlocked. Both devices must be on the same trusted private IPv4 subnet.
+2. **On the viewer**, select **Connect** beside the host or enter its private IP. Phones use IP entry. This first attempt registers the device and closes without sharing the screen.
+3. **On the host**, expand **Trusted devices** within 60 seconds. Check the new address against the viewer’s own network settings. Select **Link for screen and control** for a desktop or **Link for viewing only** for mobile. Dismiss unexpected devices.
+4. **On the viewer**, connect again. From now on, select **Connect** to open the session directly. Use F11 for full screen or pinch and drag on a phone.
+
+## Manage access
+
+| Action | Result |
+| --- | --- |
+| Disconnect on the viewer | Ends the session. Linked devices can reconnect immediately. |
+| Stop sharing on the host or press F12 there | Ends the session and pauses incoming access until you resume hosting or restart the app. F12 works globally on the Windows host. |
+| Pause hosting | Blocks incoming sessions while you use HearthDesk as a viewer. This setting resets at launch. |
+| Trusted devices → Remove access | Revokes the saved permission. Reconnecting requires linking again. |
 
 > [!WARNING]
-> Anyone granted control can operate the computer with your desktop permissions. Stay present and keep private information off screen. Close the app on untrusted networks.
+> A linked desktop can see your screen and use your keyboard and mouse whenever HearthDesk is hosting. This includes launches at Windows sign-in if enabled. Remove access before transferring a device. Close HearthDesk on untrusted networks.
 
-## Picture quality and speed
+## Picture quality## Picture quality and speed
 
 The stream sends changes in 160-pixel tiles. Small changes use lossless compression. During larger changes, the encoder can use JPEG, then restore the original pixels as regions settle. Mouse and keyboard events travel independently of frame delivery.
 
@@ -50,13 +58,13 @@ The desktop viewer reports resolution, changed frames per second and network thr
 <details>
 <summary><strong>Platform setup and troubleshooting</strong></summary>
 
-- **Windows** uses Desktop Duplication on compatible GPUs and falls back to GDI. An OpenGL-capable driver is required. Optional sign-in startup opens the normal window and never grants access. Uncheck it before moving the EXE. The entry is under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+- **Windows** uses Desktop Duplication on compatible GPUs and falls back to GDI. An OpenGL-capable driver is required. Optional sign-in startup opens the normal window with existing device permissions. Uncheck it before moving the EXE. The entry is under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 - **macOS** needs Screen Recording permission to host and Accessibility permission for control. Restart after granting permissions. The app is not notarized.
 - **Linux** hosting requires a single X11 monitor, XRandR and a 32-bit pixel layout. Use manual IP entry when viewing from Wayland.
 - **Mobile** uses a manual IP address. Allow local network access when prompted. Disconnect before switching networks. Backgrounding ends the session. Test APKs use a temporary signing identity, so a later test build might require uninstalling the previous one.
 - **Missing host** — check that both devices run the same version. Guest Wi-Fi can isolate clients. Manual IP skips discovery only.
 - **Hosting off** — close duplicate instances and check whether another application uses port 48572.
-- **Expired request** — reconnect and compare the new code. The previous code is invalid.
+- **Missing device** — resume hosting, dismiss any older candidate and try connecting again. One new device is shown at a time.
 - **Keyboard input** — focus the viewer. Some system shortcuts stay local. Matching US layouts work best.
 
 </details>
@@ -64,11 +72,15 @@ The desktop viewer reports resolution, changed frames per second and network thr
 <details>
 <summary><strong>Network and limitations</strong></summary>
 
-HearthDesk broadcasts desktop names in plaintext on UDP 48572. Session traffic uses TCP 48572 with Noise XX (25519, ChaChaPoly, BLAKE2s) via Rust’s `snow` library. The displayed code represents 80 bits of the handshake hash. Compare every group. Device names alone are unverified.
+HearthDesk broadcasts desktop names in plaintext on UDP 48572. Session traffic uses TCP 48572 with Noise XX (25519, ChaChaPoly, BLAKE2s) via Rust’s `snow` library. The host checks the remote static public key against its local access list before starting a stream. The IP in the list records where the device was linked. Later connections follow the key across address changes.
+
+Link only on a network you control. First contact relies on the local network and your choice of device. Names and IPs can be impersonated, and the viewer does not pin the host identity. Protect the private key like a password. Anyone with a copy can impersonate the viewer.
+
+Device keys and grants are local to the user profile. Windows uses `%LOCALAPPDATA%\HearthDesk`, macOS and Linux use `~/.hearthdesk`, and mobile uses app support storage. The keys are files protected by the operating system’s file permissions. Keep them out of synced folders and shared backups.
 
 The address check accepts directly connected RFC 1918 IPv4 subnets. Private VPNs and virtual adapters can qualify. Do not forward either port to the internet. The app does not modify firewall rules. It has not been independently audited.
 
-One session and one desktop display at a time. The stream supports up to 4096 pixels on either axis and 8,847,360 pixels total. The Windows fallback scales to fit 2560 × 1600. Protected content may be blank. No audio, clipboard sync, file transfer, unattended access, elevation prompts or lock-screen control.
+One session and one desktop display at a time. The stream supports up to 4096 pixels on either axis and 8,847,360 pixels total. The Windows fallback scales to fit 2560 × 1600. Protected content may be blank. No audio, clipboard sync, file transfer, elevation prompts or lock-screen control.
 
 </details>
 
@@ -87,7 +99,7 @@ The binary is in `target/release`. The Windows test suite mocks input injection.
 cargo test --release --locked --lib -- --include-ignored --nocapture --test-threads=1
 ```
 
-For physical validation, decline one request, then reconnect and verify the code. Use a disposable document to test typing, dragging and scrolling. Verify that stop ends both video and input, and that reconnecting requires fresh consent. On mobile, verify that gestures pan the local image without moving the host pointer.
+For physical validation, try an unlinked device first and check that no screen appears. Link once and reconnect twice. Test typing and dragging in a disposable document. Stop on the host and check that reconnecting is blocked. Remove access, resume hosting and verify that the device needs linking again. On mobile, verify that gestures only move the local image.
 
 ---
 
