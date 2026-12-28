@@ -285,7 +285,7 @@ impl Desk {
             );
             ui.label(RichText::new("HearthDesk").size(26.).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.colored_label(MUTED, "v0.4.0");
+                ui.colored_label(MUTED, "v0.4.1");
                 ui.colored_label(
                     if !self.paused && self.listen.is_some() && !self.ips.is_empty() {
                         GREEN
@@ -357,7 +357,7 @@ impl Desk {
                         if self.paused {
                             "Hosting paused."
                         } else {
-                            "Linked devices connect automatically."
+                            "Hosting stays on between sessions."
                         }
                     });
                 });
@@ -637,6 +637,11 @@ impl Drop for Desk {
 }
 impl eframe::App for Desk {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.tick(ctx)
+    }
+}
+impl Desk {
+    fn tick(&mut self, ctx: &Context) {
         use ViewportCommand as V;
         ctx.data_mut(|d| d.insert_temp(Id::new("reduce"), self.reduce));
         if let Some(listener) = &self.listen {
@@ -676,9 +681,6 @@ impl eframe::App for Desk {
                     {
                         self.candidate = Some((key, s.ip, st.view_only, Instant::now()));
                     }
-                }
-                if s.host && st.active && s.stop.load(SeqCst) {
-                    self.paused = true;
                 }
                 self.mods = [false; 3];
                 self.drag = [false; 3];
@@ -753,10 +755,19 @@ impl eframe::App for Desk {
                 }
             }
             if let Some(s) = self.session.clone() {
-                if ctx.input(|i| i.key_down(Key::F12))
-                    || bar && (win::escape() || ctx.input(|i| i.viewport().minimized == Some(true)))
-                {
-                    s.end()
+                if ctx.input(|i| i.key_down(Key::F12)) || (bar && win::escape()) {
+                    s.end();
+                    return;
+                }
+                if bar && ctx.input(|i| i.viewport().minimized == Some(true)) {
+                    // Before the first visible bar, allow the window manager time to restore.
+                    // Never signal capture readiness from a minimized viewport.
+                    if s.state.lock().unwrap().visible.is_some() {
+                        s.end();
+                    } else {
+                        ctx.send_viewport_cmd(V::Minimized(false));
+                    }
+                    return;
                 }
                 if bar {
                     ui.horizontal_centered(|ui| {
@@ -767,7 +778,7 @@ impl eframe::App for Desk {
                         );
                         ui.label(s.ip.to_string());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if button(ui, "Stop sharing   F12", RED) {
+                            if button(ui, "End session   F12", RED) {
                                 s.end()
                             }
                         });
@@ -905,5 +916,65 @@ impl Desk {
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod hosting_tests {
+    use super::*;
+    fn frame(desk: &mut Desk, ctx: &Context, minimized: bool) {
+        let mut input = RawInput::default();
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .minimized = Some(minimized);
+        let _ = ctx.run(input, |ctx| desk.tick(ctx));
+    }
+    #[test]
+    fn host_stop_keeps_listener_ready_and_manual_pause_survives() {
+        let ctx = Context::default();
+        let mut d = Desk::new(&ctx);
+        d.listen = None;
+        for paused in [false, true] {
+            d.paused = paused;
+            d.session = Some(Arc::new(Session {
+                host: true,
+                ip: Ipv4Addr::LOCALHOST,
+                stop: AtomicBool::new(true),
+                state: Mutex::new(State {
+                    active: true,
+                    done: Some("Session stopped.".into()),
+                    ..Default::default()
+                }),
+            }));
+            frame(&mut d, &ctx, false);
+            assert_eq!(d.paused, paused);
+            assert!(d.session.is_none());
+        }
+    }
+    #[test]
+    fn minimized_host_waits_for_bar_before_sharing() {
+        let ctx = Context::default();
+        let mut d = Desk::new(&ctx);
+        d.listen = None;
+        let s = Arc::new(Session {
+            host: true,
+            ip: Ipv4Addr::LOCALHOST,
+            stop: AtomicBool::new(false),
+            state: Mutex::new(State {
+                active: true,
+                ..Default::default()
+            }),
+        });
+        d.session = Some(s.clone());
+        frame(&mut d, &ctx, true);
+        assert!(!s.stop.load(SeqCst));
+        assert!(s.state.lock().unwrap().visible.is_none());
+        frame(&mut d, &ctx, false);
+        assert!(s.state.lock().unwrap().visible.is_some());
+        frame(&mut d, &ctx, true);
+        assert!(s.stop.load(SeqCst));
+        d.session = None;
     }
 }

@@ -1,7 +1,7 @@
 name: Platform builds
 on:
   push:
-    branches: [work/trusted-devices-0.4]
+    branches: [work/hosting-0.4.1]
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
         run: |
           mkdir -p HearthDesk.app/Contents/MacOS
           cp target/release/HearthDesk HearthDesk.app/Contents/MacOS/
-          printf '%s' '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.rootultima.hearthdesk</string><key>CFBundleName</key><string>HearthDesk</string><key>CFBundleExecutable</key><string>HearthDesk</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>4</string><key>CFBundleShortVersionString</key><string>0.4.0</string><key>NSLocalNetworkUsageDescription</key><string>Connect to computers you approve on your home network.</string><key>NSHighResolutionCapable</key><true/></dict></plist>' > HearthDesk.app/Contents/Info.plist
+          printf '%s' '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.rootultima.hearthdesk</string><key>CFBundleName</key><string>HearthDesk</string><key>CFBundleExecutable</key><string>HearthDesk</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>5</string><key>CFBundleShortVersionString</key><string>0.4.1</string><key>NSLocalNetworkUsageDescription</key><string>Connect to computers you approve on your home network.</string><key>NSHighResolutionCapable</key><true/></dict></plist>' > HearthDesk.app/Contents/Info.plist
           codesign --force -s - HearthDesk.app
           ditto -c -k --keepParent HearthDesk.app HearthDesk-macos-$(uname -m).zip
       - uses: actions/upload-artifact@v4
@@ -39,6 +39,7 @@ jobs:
           path: HearthDesk-*
           if-no-files-found: error
   viewer:
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:

@@ -367,7 +367,7 @@ fn explain(ip: Ipv4Addr, st: &State, error: Option<&(dyn std::error::Error + 'st
         return format!("First connection to {ip}. On that computer, open Trusted devices and link this device. Then connect again.");
     }
     if st.socket.is_some() {
-        format!("{ip} closed the secure connection during setup. Open HearthDesk 0.4.0 on both PCs and end any other session.")
+        format!("{ip} closed the secure connection during setup. Open HearthDesk 0.4.x on both PCs and end any other session.")
     } else {
         format!("Could not reach {ip}. Open HearthDesk on that PC and check the address, home network and private firewall settings.")
     }

@@ -16,7 +16,7 @@
 </p>
 
 > [!IMPORTANT]
-> **Update both ends to 0.4.0.** Close older copies before launching. For rollback, use [0.3.0](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.3.0) on both devices.
+> **Update the computer you share to 0.4.1.** Existing 0.4.0 viewers and device permissions still work. Leave HearthDesk running on the host. Keep the computer awake, signed in and unlocked on your trusted home network.
 
 ## Choose your device
 
@@ -42,7 +42,7 @@ Desktop and mobile builds beyond Windows are preview targets. Consult the [relea
 | Action | Result |
 | --- | --- |
 | Disconnect on the viewer | Ends the session. Linked devices can reconnect immediately. |
-| Stop sharing on the host or press F12 there | Ends the session and pauses incoming access until you resume hosting or restart the app. F12 works globally on the Windows host. |
+| End session on the host or press F12 there | Stops video and input immediately. Hosting stays ready for the next linked connection. F12 works globally on the Windows host. |
 | Pause hosting | Blocks incoming sessions while you use HearthDesk as a viewer. This setting resets at launch. |
 | Trusted devices → Remove access | Revokes the saved permission. Reconnecting requires linking again. |
 
@@ -99,7 +99,7 @@ The binary is in `target/release`. The Windows test suite mocks input injection.
 cargo test --release --locked --lib -- --include-ignored --nocapture --test-threads=1
 ```
 
-For physical validation, try an unlinked device first and check that no screen appears. Link once and reconnect twice. Test typing and dragging in a disposable document. Stop on the host and check that reconnecting is blocked. Remove access, resume hosting and verify that the device needs linking again. On mobile, verify that gestures only move the local image.
+For physical validation, try an unlinked device first and check that no screen appears. Link once and reconnect twice. Test typing and dragging in a disposable document. End the session on the host, reconnect, then pause hosting and verify that reconnecting is blocked. Remove access, resume hosting and verify that the device needs linking again. On mobile, verify that gestures only move the local image.
 
 ---
 

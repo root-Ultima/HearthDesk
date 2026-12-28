@@ -2,6 +2,14 @@
 
 [Download the latest release](https://github.com/root-Ultima/HearthDesk/releases/latest) · [Setup and troubleshooting](README.md)
 
+## [0.4.1](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.4.1) · 2026-12-28
+
+### Reconnect without returning to the host
+
+- **End session** and F12 stop the current stream and remote input. The host stays available to linked devices. Choose **Pause hosting** separately to block incoming sessions.
+- A minimized host can restore its sharing bar when a linked viewer connects. The stream waits until the bar is visible.
+- Update the host only. Version 0.4.0 viewers, mobile downloads and existing device permissions remain compatible.
+
 ## [0.4.0](https://github.com/root-Ultima/HearthDesk/releases/tag/v0.4.0) · 2026-12-28
 
 ### One-click connections for trusted devices
